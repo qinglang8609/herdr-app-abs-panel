@@ -773,12 +773,13 @@ export default class Ports extends View {
         .child(div().flex_1())
         // 新增：放在标题行最右，只有个大 +，不带圆角边框
         .when(!this.form, (e) => e.child(
-          h_flex().size(32).flex_none().items_center().justify_center().cursor_pointer()
+          // 贴右、小一点：24 的点击区、14 的图标，和行尾对齐
+          h_flex().size(24).flex_none().mr(-4).items_center().justify_center().rounded(6).cursor_pointer()
             .text_color(t.dim)
             .hover((s) => s.text_color(t.foreground))
             .tooltip("新增转发")
             .on_click((_e, cx) => { this.openForm("add"); cx.notify(); })
-            .child(svg(icon("plus")).size(20)))))
+            .child(svg(icon("plus")).size(14)))))
       .child(div().flex_1().min_h(0).overflow_y_scrollbar().child(
         v_flex().px(6).py(5).gap(6).w_full()
           .when(this.note != null, (x) => x.child(div().px(9).py(7).rounded(7).bg(t.raised).border_1().border_color(t.border).text_size(11.5).text_color(t.ansi3).child(this.note)))

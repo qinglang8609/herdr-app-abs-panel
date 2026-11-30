@@ -1436,17 +1436,16 @@ export default class AbsPanel extends View {
         ...(shown.length ? shown.map((text, i) => h_flex().id(`abs-rule-${i}`).w_full().flex_none().gap(7).items_center().px(7).py(5).rounded(8)
           .hover((el) => el.bg(t.chrome))
           .when(editable, (e) => e.cursor_pointer().on_click(() => this.editRule(i)))
-          .child(div().text_size(FS_META).flex_none().w(12).text_color(t.dim).child(`${i + 1}`))
           .child(div().flex_1().min_w(0).truncate().text_size(FS_BODY).text_color(t.foreground).child(text))
           .when(editable, (e) => e.child(div().id(`abs-rule-del-${i}`).size(18).flex_none().flex().items_center().justify_center()
             .rounded(5).text_size(FS_BODY).text_color(t.dim).cursor_pointer()
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .hover((s) => s.bg(t.hover).text_color(t.ansi1))
             .on_click(() => this.removeRule(i)).child("×")))) : [div().px(6).text_size(FS_BODY).text_color(t.dim).child("还没有铁律")]),
-        ...(hidden > 0 ? [h_flex().id("abs-rule-more").h(22).px(6).flex_none().items_center().text_size(FS_META).text_color(t.dim)
+        ...(hidden > 0 ? [h_flex().id("abs-rule-more").h(24).w_full().flex_none().items_center().justify_center().text_size(FS_META).text_color(t.dim)
           .cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.rulesOpen = true; cx.notify(); }).child(`还有 ${hidden} 条，展开`)] : []),
-        ...(expanded && rules.length > LIMIT ? [h_flex().id("abs-rule-less").h(22).px(6).flex_none().items_center().text_size(FS_META).text_color(t.dim)
+        ...(expanded && rules.length > LIMIT ? [h_flex().id("abs-rule-less").h(24).w_full().flex_none().items_center().justify_center().text_size(FS_META).text_color(t.dim)
           .cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { this.rulesOpen = false; cx.notify(); }).child("收起")] : []),
         editable
@@ -1558,6 +1557,10 @@ export default class AbsPanel extends View {
           // 老格式（`## [时间] [[作者]] 类型 | 正文`）就从正文里截首句当标题。
           let title = e.title || "";
           let detail = (e.text || "").split("\n")[0];
+          // abs 的 shortTitle 曾在空格处切，把「X：Y」切成标题「X：英文词」、正文从版本号起。
+          // 标题以「：英文/数字」结尾且前面够短时，把冒号后的那段还给正文。
+          const split = /^(.{2,20})：([\w.@\/\-]+(?:\s+[\w.@\/\-]+)*\s*[、，,].*)$/.exec(title);
+          if (split) { title = split[1]; detail = `${split[2]} ${detail}`.trim(); }
           if (!title) {
             const head = (e.text || e.kind || e.when || "(空)").split("\n")[0];
             const stop = head.search(/[。；]/);
