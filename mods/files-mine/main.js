@@ -325,7 +325,7 @@ class Browser extends View {
   // 需要输入 / 确认的操作先开弹窗，确认后带着 value 再发第二条同名命令才真正执行。
   askForm(op, args) {
     // 高度不传：弹窗按内容撑，不写死。
-    const dialog = (props, w) => openOverlay({ mod: "abs-detail", kind: "dialog", modal: true, width: w, props });
+    const dialog = (props, w) => openOverlay({ mod: "abs-detail", kind: "dialog", width: w, props });
     if (op === "new.file" || op === "new.dir") {
       dialog({
         title: op === "new.dir" ? "新建文件夹" : "新建文件",
@@ -612,6 +612,11 @@ class Viewer {
     const name = this.p.path?.split("/").pop() ?? "File";
     const font = this.code ? settings() : null;
     return v_flex().size_full().min_h(0).relative().bg(t.background).text_color(t.foreground)
+      // 点框外 = 关窗。窗口是 modal 打开的（免得 app 直接关、绕过未保存检查），这一下自己接。
+      .on_mouse_down_out((_e, cx) => {
+        if (this.confirming) { this.confirming = false; cx.notify(); }
+        else this.close(cx);
+      })
       .on_key_down((e, cx) => {
         if ((e.modifiers.platform || e.modifiers.control) && e.key === "s") {
           if (this.confirming) { this.confirming = false; this.save(cx, true); }

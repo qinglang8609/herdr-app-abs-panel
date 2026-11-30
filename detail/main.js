@@ -299,6 +299,12 @@ export default class AbsDetail extends View {
     if (p.page) {
       const font = this.code ? settings() : null;
       return v_flex().id("abs-detail").track_focus(this.handle).size_full().min_h(0).relative().bg(t.background).text_color(t.foreground)
+        // 点框外 = 关窗。窗口是 modal 打开的（免得 app 直接关、绕过未保存检查），
+        // 所以自己接这一下；确认盒开着时先撤掉确认盒，别把改动一起丢。
+        .on_mouse_down_out((_e, cx) => {
+          if (this.confirming) { this.confirming = false; cx.notify(); }
+          else this.close(cx);
+        })
         .on_key_down((e, cx) => {
           if ((e.modifiers.platform || e.modifiers.control) && e.key === "s") {
             if (this.confirming) { this.confirming = false; this.save(cx, true); }
