@@ -20,12 +20,15 @@ function openInEditor(app, dir, on) {
   const fail = (err) => notify({ title: `打不开 ${e[1]}${on ? `（${on}）` : ""}`, body: String(err && (err.stderr || err.message || err)).split("\n")[0] || "没装？", level: "error" });
   if (e[0] === "files") { exec(e[2], [dir], on ? { on } : undefined).catch(fail); return; }
   if (!on) { exec(e[2], [dir]).catch(fail); return; }
-  // 查 ssh Host 的 awk：k 是机器名，大小写不敏感
-  const k = String(on).replace(/'/g, "");
+  // 查 ssh Host 的 awk：herdr 里的机器名和 ~/.ssh/config 的 Host 常常只差大小写
+  // （herdr 里叫 macos，config 里写 MACOS），两边都转小写比。查不到就停下说清楚，
+  // 不拿机器名去冒充主机名 —— 那样 VS Code 只会回「无法解析主机名」。
+  const k = String(on).toLowerCase().replace(/'/g, "");
   const host = `$(awk -v k='${k}' 'tolower($1)=="host"{for(i=2;i<=NF;i++) if(tolower($i)==k){print $i; exit}}' "$HOME/.ssh/config" 2>/dev/null)`;
+  const pick = `host=${host}; [ -n "$host" ] || { echo "${on} 在 ~/.ssh/config 里没有对应的 Host" >&2; exit 1; }; `;
   const script = e[0] === "zed"
-    ? `exec "${e[2]}" "ssh://\${host:-${on}}'${dir}'"`
-    : `exec "${e[2]}" --remote "ssh-remote+\${host:-${on}}" '${dir}'`;
+    ? `${pick}exec "${e[2]}" "ssh://$host${dir}"`
+    : `${pick}exec "${e[2]}" --remote "ssh-remote+$host" '${dir}'`;
   exec("sh", ["-c", script]).catch(fail);
 }
 

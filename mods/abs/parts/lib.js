@@ -185,9 +185,13 @@ export async function openFolder(choice, dir, on) {
     return;
   }
   const bin = e[2];
+  // herdr 的机器名和 ~/.ssh/config 的 Host 名常常只差大小写（macOS vs MACOS），
+  // 两边都转小写比；查不到就停下说清楚，不拿机器名去冒充主机名。
+  const k = String(on ?? "").toLowerCase().replace(/'/g, "");
+  const pick = `host=$(awk -v k='${k}' 'tolower($1)=="host"{for(i=2;i<=NF;i++) if(tolower($i)==k){print $i; exit}}' "$HOME/.ssh/config" 2>/dev/null); [ -n "$host" ] || { echo "${on} 在 ~/.ssh/config 里没有对应的 Host" >&2; exit 1; }; `;
   const script = e[0] === "zed"
-    ? `host=$(awk -v k='${String(on ?? "").replace(/'/g, "")}' 'tolower($1)=="host"{for(i=2;i<=NF;i++) if(tolower($i)==k){print $i; exit}}' "$HOME/.ssh/config" 2>/dev/null); exec "${bin}" "ssh://\${host:-${on}}'${dir}'"`
-    : `host=$(awk -v k='${String(on ?? "").replace(/'/g, "")}' 'tolower($1)=="host"{for(i=2;i<=NF;i++) if(tolower($i)==k){print $i; exit}}' "$HOME/.ssh/config" 2>/dev/null); exec "${bin}" --remote "ssh-remote+\${host:-${on}}" '${dir}'`;
+    ? `${pick}exec "${bin}" "ssh://$host${dir}"`
+    : `${pick}exec "${bin}" --remote "ssh-remote+$host" '${dir}'`;
   if (!on) {
     exec(bin, [dir]).catch(fail);
     return;
