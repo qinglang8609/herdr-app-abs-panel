@@ -118,7 +118,7 @@ async function directory(path, on) {
     return Array.isArray(result) ? result : [result];
   };
   if (!on && window()?.platform === "windows") return windowsDirectory();
-  const script = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
+  const script = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; [ -d "$1" ] && exit 0; [ -e "$1" ] && echo "not a folder" >&2 || echo "no such folder" >&2; exit 1';
   let r;
   try { r = await exec("sh", ["-c", script, "files", path], { on }); }
   catch (e) {
@@ -234,9 +234,16 @@ class Browser extends View {
       try {
         this.watch(cwd, context, cx);
         const dirtyAtListing = context.dirtyAt;
+        let failure = null;
         for (const path of ["", ...this.folders]) {
           if (!this.current(context)) return;
-          await this.loadFolder(path, context);
+          try { await this.loadFolder(path, context); }
+          catch (e) {
+            // 一个目录列不出来不该把整棵树冻住（其它目录照常列），报错要带上是哪个目录。
+            // 列不出来的文件夹顺手折叠，否则它会以「展开却一直空着」的样子留在树上。
+            failure ??= `${path || cwd} — ${String(e?.message ?? e).replace(/^Error:\s*/, "")}`;
+            if (path) { this.folders.delete(path); this.entries.delete(path); }
+          }
         }
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
         if (!this.current(context)) return;
@@ -261,7 +268,7 @@ class Browser extends View {
         }
         if (!this.current(context)) return;
         if (context.dirtyAt <= covered) context.dirtyAt = 0;
-        this.marks = marks; this.error = null;
+        this.marks = marks; this.error = failure;
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally {
         if (this.context === context) this.loading = false;
