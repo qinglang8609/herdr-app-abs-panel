@@ -29,7 +29,8 @@ function openInEditor(app, dir, on) {
   const script = e[0] === "zed"
     ? `${pick}exec "${e[2]}" "ssh://$host${dir}"`
     : `${pick}exec "${e[2]}" --remote "ssh-remote+$host" '${dir}'`;
-  exec("sh", ["-c", script]).catch(fail);
+  // exec 对非零退出码是 resolve 不是 reject（只有起不来才 reject），code 要自己看。
+  exec("sh", ["-c", script]).then((r) => { if (r.code !== 0) fail(r); }).catch(fail);
 }
 
 // 远程写文件：writeTextFile 只管本机；远程走 sh + heredoc（base64 在部分机器上被拒）。

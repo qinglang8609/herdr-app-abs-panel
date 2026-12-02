@@ -196,7 +196,8 @@ export async function openFolder(choice, dir, on) {
     exec(bin, [dir]).catch(fail);
     return;
   }
-  exec("sh", ["-c", script]).catch(fail);
+  // exec 对非零退出码是 resolve 不是 reject（只有起不来才 reject），code 要自己看。
+  exec("sh", ["-c", script]).then((r) => { if (r.code !== 0) fail(r); }).catch(fail);
 }
 
 // ---- Light and dark ------------------------------------------------------
