@@ -197,10 +197,9 @@ export class Header {
       )
       .when(Boolean(tab), (el) =>
         el
-          // 多标签：项目名在前，标签条吃掉其余宽度；标签多了横向滚动。
+          // 多标签：只留标签条（项目名这时不显示，免得跟标签抢地方），标签多了横向滚动。
           .when(many, (e) =>
             e
-              .child(div().flex_none().max_w(160).truncate().text_size(13.5).text_color(t.dim).child(projectName(space)))
               .child(
                 h_flex()
                   .id("sh-tabs")
