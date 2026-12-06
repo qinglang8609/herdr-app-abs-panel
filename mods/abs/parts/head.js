@@ -9,9 +9,9 @@
 // this one acts on them.
 
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { run, theme, shared, setShared, openOverlay, closeOverlay, exec, notify, nextCommand, props, hc, home, readTextFile, window as win, layout } from "herdr";
-import { icon, own, activeSpace, activeTab, lead, machineOf, findNode, isShown, toggleReview, toggleTerminal, terminalDrawer, diffStat, openFolder } from "./lib.js";
+import { icon, own, activeSpace, activeTab, lead, glyph, machineOf, findNode, isShown, toggleReview, toggleTerminal, terminalDrawer, diffStat, openFolder } from "./lib.js";
 import { threadTitle, projectName } from "./side.js";
 
 // Where Open can send a folder, per platform: [id, label, program, args].
@@ -90,6 +90,9 @@ export class Header {
   init(cx) {
     this.stat = null;
     this.statKey = null;
+    // 多标签时的标签条：记住滚到的是第几个，只在一屏放不下时生效。
+    this.tabScroll = ScrollHandle.new();
+    this.tabAt = -1;
     this.refresh(cx);
     cx.timer.every(12000, (cx) => this.refresh(cx));
     cx.spawn(async (cx) => {
@@ -128,6 +131,55 @@ export class Header {
     if (JSON.stringify([on, dir]) !== this.statKey && !this.busy) this.refresh(cx);
     const stat = JSON.stringify([on, dir]) === this.statKey ? this.stat : null;
     const sidebarHidden = !isShown("sidebar");
+    // 只有多个标签时才出现标签条：一个标签时仍是标题。
+    const tabs = space?.tabs ?? [];
+    const many = tabs.length > 1;
+    const activeIndex = tabs.findIndex((c) => c.active);
+    if (many && activeIndex !== this.tabAt) {
+      this.tabAt = activeIndex;
+      if (activeIndex >= 0) this.tabScroll.scroll_to_item(activeIndex);
+    }
+    // 标签上那个 ··· 开的就是线程菜单：操作作用在被点的这个标签上。
+    const tabMenu = (c) =>
+      openOverlay({ mod: "abs", kind: "popup", width: 200, props: { part: "menu", tab: "tab", target: { id: c.id, space: space.id, settled: c.settled } } });
+    const tabChip = (c) => {
+      const leadPane = lead(c.id);
+      // 有名字的用它；agent 跟它的实时标题；普通终端跟程序名（zsh 而不是 t69）。
+      const name = c.named ? c.name : leadPane?.program?.agent ? threadTitle(c, leadPane) : leadPane?.program?.name ?? threadTitle(c, leadPane);
+      const g = glyph(leadPane?.program, 13, c.active ? t.muted : t.dim);
+      return own(
+        h_flex()
+          .id(`sh-tab-${c.id}`)
+          .h(24)
+          .pl(8)
+          .pr(3)
+          .gap(6)
+          .items_center()
+          .flex_none()
+          .rounded(7)
+          .text_size(12.5)
+          .bg(c.active ? t.selected : t.chrome)
+          .text_color(c.active ? t.foreground : t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .when(Boolean(g), (el) => el.child(g))
+          .child(div().max_w(150).truncate().child(name))
+          .child(
+            h_flex()
+              .id(`sh-tab-menu-${c.id}`)
+              .size(18)
+              .flex_none()
+              .items_center()
+              .justify_center()
+              .rounded(5)
+              .text_color(t.dim)
+              .hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .tooltip("重命名 / 新建 / 关闭")
+              .on_click((_e, cx) => { cx.stop_propagation(); tabMenu(c); })
+              .child(svg(icon("ellipsis")).size(14)),
+          )
+          .on_click(() => run("tab.select", { id: c.id })),
+      );
+    };
     const mac = w.platform === "macos" && !w.fullscreen;
     const editor = editors(w.platform, dir ?? "").find((e) => e[0] === shared("studio.editor")) ?? editors(w.platform, dir ?? "")[0];
     const reviewOpen = isShown("review");
@@ -145,11 +197,31 @@ export class Header {
       )
       .when(Boolean(tab), (el) =>
         el
-          .child(div().flex_shrink(1).min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(threadTitle(tab, p)))
-          .child(div().flex_none().max_w(200).truncate().text_size(13.5).text_color(t.dim).child(projectName(space)))
-          .child(
-            button(t, "sh-menu", [svg(icon("ellipsis")).size(16)], () =>
-              openOverlay({ mod: "abs", kind: "popup", width: 200, props: { part: "menu", tab: "tab", target: { id: tab.id, space: space.id, settled: tab.settled } } }), { framed: false, tip: "Thread" }),
+          // 多标签：项目名在前，标签条吃掉其余宽度；标签多了横向滚动。
+          .when(many, (e) =>
+            e
+              .child(div().flex_none().max_w(160).truncate().text_size(13.5).text_color(t.dim).child(projectName(space)))
+              .child(
+                h_flex()
+                  .id("sh-tabs")
+                  .flex_1()
+                  .min_w(0)
+                  .gap(4)
+                  .items_center()
+                  .track_scroll(this.tabScroll)
+                  .overflow_x_scrollbar()
+                  .on_size_change((_size, cx) => {
+                    if (activeIndex >= 0) { this.tabScroll.scroll_to_item(activeIndex); cx.notify(); }
+                  })
+                  .children(tabs.map(tabChip)),
+              ),
+          )
+          // 单标签：标题、项目名、线程菜单。
+          .when(!many, (e) =>
+            e
+              .child(div().flex_shrink(1).min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(threadTitle(tab, p)))
+              .child(div().flex_none().max_w(200).truncate().text_size(13.5).text_color(t.dim).child(projectName(space)))
+              .child(button(t, "sh-menu", [svg(icon("ellipsis")).size(16)], () => tabMenu(tab), { framed: false, tip: "Thread" })),
           ),
       )
       .child(div().flex_1())
