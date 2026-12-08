@@ -45,7 +45,7 @@ function btnPrimary(id, label, on, onClick, danger = false) {
   const t = theme();
   return h_flex().id(id).h(28).px(14).items_center().rounded(7).text_size(12)
     .bg(on ? (danger ? t.ansi1 : t.solid) : t.raised)
-    .text_color(on ? t.solid_foreground : t.dim)
+    .text_color(on ? (danger ? "#ffffff" : t.solid_foreground) : t.dim)
     .when(on, (x) => x.cursor_pointer().hover((s) => s.opacity(0.82)))
     .on_click((_e, cx) => { if (on) onClick(cx); })
     .child(label);
