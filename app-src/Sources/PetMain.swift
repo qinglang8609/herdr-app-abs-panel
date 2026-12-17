@@ -4,14 +4,10 @@ import Foundation
 final class PetView: NSView {
     var onClick: (() -> Void)?
     var onDragStart: (() -> Void)?
-    var onDragMove: ((CGFloat, CGFloat) -> Void)?
     var onDragEnd: (() -> Void)?
 
     private let imageLayer = CALayer()
     private var frameCache: [String: CGImage] = [:]
-    private var dragStart: NSPoint = .zero
-    private var lastPoint: NSPoint = .zero
-    private var moved = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -47,30 +43,12 @@ final class PetView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        dragStart = NSEvent.mouseLocation
-        lastPoint = dragStart
-        moved = false
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let point = NSEvent.mouseLocation
-        if !moved && hypot(point.x - dragStart.x, point.y - dragStart.y) > 3 {
-            moved = true
-            onDragStart?()
-        }
-        if moved {
-            let dx = point.x - lastPoint.x
-            let dy = point.y - lastPoint.y
-            lastPoint = point
-            if dx != 0 || dy != 0 { onDragMove?(dx, dy) }
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        if moved {
-            moved = false
-            onDragEnd?()
-        } else {
+        let before = window?.frame.origin ?? .zero
+        onDragStart?()
+        window?.performDrag(with: event)
+        let after = window?.frame.origin ?? .zero
+        onDragEnd?()
+        if hypot(after.x - before.x, after.y - before.y) < 1 {
             onClick?()
         }
     }
@@ -175,7 +153,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         petView = PetView(frame: NSRect(origin: .zero, size: petSize))
         petView.onClick = { [weak self] in self?.spawnDialog() }
         petView.onDragStart = { [weak self] in
@@ -186,13 +164,6 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
             self.petCelebrateWorkItem = nil
             self.petView.setFrameImage("drag")
             self.petView.playAnimation(nil)
-        }
-        petView.onDragMove = { [weak self] dx, dy in
-            guard let self = self else { return }
-            var frame = self.panel.frame
-            frame.origin.x += dx
-            frame.origin.y += dy
-            self.panel.setFrameOrigin(frame.origin)
         }
         petView.onDragEnd = { [weak self] in
             guard let self = self else { return }
@@ -213,7 +184,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         popupPanel.hasShadow = false
         popupPanel.hidesOnDeactivate = false
         popupPanel.ignoresMouseEvents = true
-        popupPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        popupPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         popupView = BubbleView(frame: NSRect(origin: .zero, size: popupSize))
         popupPanel.contentView = popupView
     }

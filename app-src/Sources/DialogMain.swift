@@ -98,7 +98,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         web = makeWebView(frame: NSRect(origin: .zero, size: target.size))
         panel.contentView = web
         panel.makeKeyAndOrderFront(nil)
