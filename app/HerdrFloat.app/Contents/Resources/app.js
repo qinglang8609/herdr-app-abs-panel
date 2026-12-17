@@ -1137,6 +1137,8 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !event.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
       if (popoverOpen) closePopover();
       else post({ type: 'closeDialog' });
     }
