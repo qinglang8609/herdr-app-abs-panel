@@ -77,14 +77,14 @@ final class PetView: NSView {
 }
 
 final class PetPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
 final class PetAppDelegate: NSObject, NSApplicationDelegate {
     private let backend = Backend()
     private let workQueue = DispatchQueue(label: "herdr.pet.backend", qos: .userInitiated)
-    private let defaults = UserDefaults(suiteName: "dev.fanchao.herdrfloat")
+    private let defaults = UserDefaults(suiteName: "dev.fanchao.herdrfloat.prefs")
 
     private var panel: PetPanel!
     private var petView: PetView!
@@ -125,6 +125,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        savePetOrigin()
         if let child = dialogProcess, child.isRunning { child.terminate() }
     }
 
@@ -195,13 +196,8 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         }
         petView.onDragEnd = { [weak self] in
             guard let self = self else { return }
-            if let visible = (self.panel.screen ?? NSScreen.main)?.visibleFrame {
-                var frame = self.panel.frame
-                frame.origin.x = max(visible.minX, min(frame.origin.x, visible.maxX - frame.width))
-                frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - frame.height))
-                self.panel.setFrameOrigin(frame.origin)
-            }
-            self.defaults?.set(NSStringFromPoint(self.panel.frame.origin), forKey: "pillOrigin")
+            self.clampPanelToScreen()
+            self.savePetOrigin()
             self.petDragging = false
             self.applyPetState(working: self.petWorking, blocked: self.petBlocked, force: true)
         }
@@ -228,16 +224,31 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func restoredOrigin(fallback: NSPoint) -> NSPoint {
-        guard let saved = defaults?.string(forKey: "pillOrigin") ?? UserDefaults.standard.string(forKey: "pillOrigin") else { return fallback }
+        guard let saved = UserDefaults.standard.string(forKey: "pillOrigin") ?? defaults?.string(forKey: "pillOrigin") else { return fallback }
         let point = NSPointFromString(saved)
         let rect = NSRect(origin: point, size: petSize)
-        if let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(rect) }) {
-            let visible = screen.visibleFrame
-            let x = max(visible.minX, min(point.x, visible.maxX - petSize.width))
-            let y = max(visible.minY, min(point.y, visible.maxY - petSize.height))
-            return NSPoint(x: x, y: y)
+        if NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) {
+            return point
         }
         return fallback
+    }
+
+    private func clampPanelToScreen() {
+        let frame = panel.frame
+        let visible = NSScreen.screens.contains(where: { $0.frame.intersects(frame) })
+        if visible { return }
+        let target = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let x = max(target.minX, min(frame.origin.x, target.maxX - frame.width))
+        let y = max(target.minY, min(frame.origin.y, target.maxY - frame.height))
+        panel.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    private func savePetOrigin() {
+        let value = NSStringFromPoint(panel.frame.origin)
+        UserDefaults.standard.set(value, forKey: "pillOrigin")
+        UserDefaults.standard.synchronize()
+        defaults?.set(value, forKey: "pillOrigin")
+        defaults?.synchronize()
     }
 
     private func startTimers() {

@@ -75,10 +75,10 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			mx5Wc8+x1QNYR09GmNWOYM4Xy6Y=
+			LO+xwPNXXpUfJB183VVGFkwN9sw=
 			</data>
 			<key>requirement</key>
-			<string>cdhash H"9b1e5673cfb1d50358474f4698d58e60ce17cba6"</string>
+			<string>cdhash H"2cefb1c0f3575e951f241d7cdd5546164c0df6cc"</string>
 		</dict>
 		<key>Resources/app.js</key>
 		<dict>

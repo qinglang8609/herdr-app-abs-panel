@@ -15,7 +15,7 @@ final class DialogWebView: WKWebView {
 final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
     private let backend = Backend()
     private let workQueue = DispatchQueue(label: "herdr.dialog.backend", qos: .userInitiated)
-    private let defaults = UserDefaults(suiteName: "dev.fanchao.herdrfloat")
+    private let defaults = UserDefaults(suiteName: "dev.fanchao.herdrfloat.prefs")
 
     private var panel: DialogPanel!
     private var web: DialogWebView!
@@ -81,8 +81,12 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
 
     private func setupPanel() {
         let size = restoredDialogSize()
+        let anchorPoint = NSPoint(x: anchorX, y: anchorY)
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(anchorPoint) })
+            ?? NSScreen.screens.first(where: { $0.frame.intersects(NSRect(x: anchorX - 1, y: anchorY - 1, width: 2, height: 2)) })
+            ?? NSScreen.main
         var target = NSRect(x: anchorX - size.width, y: anchorY, width: size.width, height: size.height)
-        if let visible = NSScreen.main?.visibleFrame {
+        if let visible = screen?.visibleFrame {
             target.origin.x = max(visible.minX, min(target.origin.x, visible.maxX - target.width))
             target.origin.y = max(visible.minY, min(target.origin.y, visible.maxY - target.height))
         }
