@@ -1,0 +1,263 @@
+import Foundation
+import AppKit
+
+func appResourcesURL() -> URL? {
+    let exe = URL(fileURLWithPath: CommandLine.arguments[0])
+    let candidate = exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+    if FileManager.default.fileExists(atPath: candidate.appendingPathComponent("ui.html").path) {
+        return candidate
+    }
+    return Bundle.main.resourceURL
+}
+
+func runProcess(_ executable: String, _ arguments: [String], timeout: TimeInterval = 12) -> (code: Int32, out: Data, err: Data) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    var environment = ProcessInfo.processInfo.environment
+    environment.removeValue(forKey: "HC_TERMINAL_ID")
+    environment.removeValue(forKey: "HC_SCOPE")
+    process.environment = environment
+    let outPipe = Pipe()
+    let errPipe = Pipe()
+    process.standardOutput = outPipe
+    process.standardError = errPipe
+    process.standardInput = FileHandle.nullDevice
+    do {
+        try process.run()
+    } catch {
+        return (-1, Data(), Data(error.localizedDescription.utf8))
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+        if process.isRunning { process.terminate() }
+    }
+    let out = outPipe.fileHandleForReading.readDataToEndOfFile()
+    let err = errPipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return (process.terminationStatus, out, err)
+}
+
+func firstLine(_ text: String, limit: Int = 180) -> String {
+    let line = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? ""
+    return line.count > limit ? String(line.prefix(limit)) + "…" : line
+}
+
+func shellQuote(_ value: String) -> String {
+    "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+}
+
+final class Backend {
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    var herdrApp: String {
+        ProcessInfo.processInfo.environment["HERDR_FLOAT_HERDR_APP"]
+            ?? home.appendingPathComponent(".local/bin/herdr-app").path
+    }
+    var hc: String {
+        ProcessInfo.processInfo.environment["HERDR_FLOAT_HC"]
+            ?? home.appendingPathComponent(".local/bin/hc").path
+    }
+
+    func loadFloatingVisible() -> Bool {
+        let appHome: URL
+        if let custom = ProcessInfo.processInfo.environment["HERDR_APP_HOME"], !custom.isEmpty {
+            appHome = URL(fileURLWithPath: custom)
+        } else {
+            appHome = home.appendingPathComponent(".config/herdr-app")
+        }
+        let shared = appHome.appendingPathComponent("shared.json")
+        guard let data = try? Data(contentsOf: shared),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = object["herdrfloat.visible"] as? Bool else {
+            return true
+        }
+        return value
+    }
+
+    private struct RemoteCacheEntry {
+        let sig: String
+        let session: PiSessionDTO
+    }
+    private struct LocalCacheEntry {
+        let stamp: String
+        let session: PiSessionDTO
+    }
+    private var remoteCache: [String: RemoteCacheEntry] = [:]
+    private var localCache: [String: LocalCacheEntry] = [:]
+
+    private func remoteParserScript() -> String {
+        if let url = appResourcesURL()?.appendingPathComponent("parse_session.js"),
+           let text = try? String(contentsOf: url, encoding: .utf8) {
+            return text
+        }
+        return ""
+    }
+
+    func loadState() -> StateSnapshot {
+        let hcResult = runProcess(hc, ["ls", "--json"])
+        let hcParsed = Logic.parseHcLs(hcResult.out)
+
+        let herdrResult = runProcess(herdrApp, ["ls"])
+        var spaces: [SpaceDTO] = []
+        var workingCount = hcParsed.workingCount
+        var error: String?
+
+        if herdrResult.code == 0 {
+            do {
+                let parsed = try Logic.parseHerdrLs(herdrResult.out)
+                spaces = parsed.spaces
+                workingCount = parsed.workingCount
+            } catch let err {
+                error = "读不到 Herdr 状态：\(err.localizedDescription)"
+            }
+        } else {
+            let raw = herdrResult.out.isEmpty ? herdrResult.err : herdrResult.out
+            let message = firstLine(String(decoding: raw, as: UTF8.self))
+            error = message.isEmpty ? "读不到 Herdr 窗口" : "读不到 Herdr 窗口：\(message)"
+        }
+        if hcResult.code != 0 && error == nil {
+            error = "读不到终端目录（hc ls 失败）"
+        }
+        return StateSnapshot(spaces: spaces, machines: hcParsed.machines, cwds: hcParsed.cwds,
+                             working: workingCount > 0, workingCount: workingCount, error: error)
+    }
+
+    private func foregroundCwd(terminal: String, fallback: String) -> String {
+        let result = runProcess(hc, ["get", terminal, "--json"], timeout: 8)
+        guard result.code == 0,
+              let object = try? JSONSerialization.jsonObject(with: result.out) as? [String: Any],
+              let foreground = object["foreground"] as? [String: Any],
+              let cwd = foreground["cwd"] as? String, !cwd.isEmpty else {
+            return fallback
+        }
+        return cwd
+    }
+
+    func loadChat(spaceId: String, terminal: String, cwd: String, machine: String?, status: String?) -> ChatDTO {
+        let effectiveCwd = foregroundCwd(terminal: terminal, fallback: cwd)
+        let slug = Logic.piSlug(forCwd: effectiveCwd)
+        if let machine = machine, !machine.isEmpty {
+            return loadRemoteChat(spaceId: spaceId, terminal: terminal, slug: slug,
+                                  machine: machine, status: status)
+        }
+        return loadLocalChat(spaceId: spaceId, terminal: terminal, slug: slug, status: status)
+    }
+
+    private func loadLocalChat(spaceId: String, terminal: String, slug: String, status: String?) -> ChatDTO {
+        let dir = home.appendingPathComponent(".pi/agent/sessions").appendingPathComponent(slug)
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        let files = ((try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? [])
+            .filter { $0.pathExtension == "jsonl" }
+        guard let latest = files.max(by: { lhs, rhs in
+            let ld = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let rd = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return ld < rd
+        }) else {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [], error: nil)
+        }
+        do {
+            let attrs = try? latest.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let stamp = "\(latest.path)|\(attrs?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(attrs?.fileSize ?? 0)"
+            if let cached = localCache[slug], cached.stamp == stamp {
+                return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
+                               messages: cached.session.messages, questionnaires: cached.session.questionnaires, error: nil)
+            }
+            let data = try Data(contentsOf: latest)
+            let session = Logic.parsePiSession(data)
+            localCache[slug] = LocalCacheEntry(stamp: stamp, session: session)
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
+                           messages: session.messages, questionnaires: session.questionnaires, error: nil)
+        } catch {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
+                           error: "读会话失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func loadRemoteChat(spaceId: String, terminal: String, slug: String,
+                                machine: String, status: String?) -> ChatDTO {
+        let sigCommand = "d=\"$HOME/.pi/agent/sessions/\"\(shellQuote(slug)); "
+            + "f=$(ls -t \"$d\"/*.jsonl 2>/dev/null | head -1); "
+            + "if [ -z \"$f\" ]; then echo NOSESSION; "
+            + "else s=$(stat -c '%Y:%s' \"$f\" 2>/dev/null || stat -f '%m:%z' \"$f\" 2>/dev/null); "
+            + "echo \"SIG $s $f\"; fi"
+        let sigResult = runProcess(hc, ["exec", "--on", machine, sigCommand], timeout: 8)
+        if sigResult.code != 0 {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
+                           error: "连不上 \(machine)：\(firstLine(String(decoding: sigResult.err, as: UTF8.self)))")
+        }
+        let output = String(decoding: sigResult.out, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if output.isEmpty || output == "NOSESSION" {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [], error: nil)
+        }
+        guard output.hasPrefix("SIG "), let spaceIndex = output.dropFirst(4).firstIndex(of: " ") else {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
+                           error: "读远程会话失败：返回格式不对")
+        }
+        let sig = String(output[output.index(output.startIndex, offsetBy: 4)..<spaceIndex])
+        let path = String(output[output.index(after: spaceIndex)...])
+        let cacheKey = "\(machine)|\(path)"
+        if let cached = remoteCache[cacheKey], cached.sig == sig {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
+                           messages: cached.session.messages,
+                           questionnaires: cached.session.questionnaires, error: nil)
+        }
+        let script = remoteParserScript()
+        guard !script.isEmpty else {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
+                           error: "读远程会话失败：缺少 parse_session.js")
+        }
+        let nodeCommand = "node -e " + shellQuote(script) + " " + shellQuote(path)
+        let nodeResult = runProcess(hc, ["exec", "--on", machine, nodeCommand], timeout: 12)
+        if nodeResult.code != 0 {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
+                           error: "读远程会话失败：\(firstLine(String(decoding: nodeResult.err, as: UTF8.self)))")
+        }
+        let session = (try? JSONDecoder().decode(PiSessionDTO.self, from: nodeResult.out))
+            ?? PiSessionDTO(messages: [], questionnaires: [])
+        remoteCache[cacheKey] = RemoteCacheEntry(sig: sig, session: session)
+        return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
+                       messages: session.messages, questionnaires: session.questionnaires, error: nil)
+    }
+}
+
+final class BubbleView: NSView {
+    var text: String = "" {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let bubbleRect = NSRect(x: 0.5, y: 6.5, width: bounds.width - 1, height: 26)
+        let fill = NSColor(calibratedRed: 47 / 255.0, green: 52 / 255.0, blue: 61 / 255.0, alpha: 1)
+        let stroke = NSColor(calibratedRed: 176 / 255.0, green: 183 / 255.0, blue: 195 / 255.0, alpha: 0.28)
+        let path = NSBezierPath(roundedRect: bubbleRect, xRadius: 13, yRadius: 13)
+        fill.setFill()
+        path.fill()
+        stroke.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+
+        let tail = NSBezierPath()
+        tail.move(to: NSPoint(x: 24, y: 7))
+        tail.line(to: NSPoint(x: 36, y: 7))
+        tail.line(to: NSPoint(x: 30, y: 0.5))
+        tail.close()
+        fill.setFill()
+        tail.fill()
+        stroke.setStroke()
+        tail.lineWidth = 1
+        tail.stroke()
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.alignment = .left
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            .foregroundColor: NSColor(calibratedRed: 230 / 255.0, green: 235 / 255.0, blue: 245 / 255.0, alpha: 1),
+            .paragraphStyle: paragraph,
+        ]
+        let textRect = NSRect(x: 11, y: 11, width: bounds.width - 22, height: 18)
+        (text as NSString).draw(in: textRect, withAttributes: attrs)
+    }
+}
+

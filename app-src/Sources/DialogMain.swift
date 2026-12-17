@@ -1,0 +1,431 @@
+import AppKit
+import WebKit
+import Foundation
+import Darwin
+
+final class DialogPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+final class DialogWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
+    private let backend = Backend()
+    private let workQueue = DispatchQueue(label: "herdr.dialog.backend", qos: .userInitiated)
+    private let defaults = UserDefaults(suiteName: "dev.fanchao.herdrfloat")
+
+    private var panel: DialogPanel!
+    private var web: DialogWebView!
+    private var lastState: StateSnapshot?
+    private var lastChat: ChatDTO?
+    private var lastChatJSON: String?
+    private var selectedSpaceId: String?
+    private var stateBusy = false
+    private var chatBusy = false
+    private var chatDirty = false
+    private var chatGeneration = 0
+    private var stateTimer: Timer?
+    private var chatTimer: Timer?
+    private var parentTimer: Timer?
+    private var closing = false
+
+    private var anchorX: CGFloat = 0
+    private var anchorY: CGFloat = 0
+    private var parentPID: pid_t = 0
+
+    private let expandedSize = NSSize(width: 450, height: 410)
+    private let minDialogSize = NSSize(width: 340, height: 300)
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        parseArguments()
+        setupPanel()
+        observeParent()
+        pollState()
+        startTimers()
+    }
+
+    private func parseArguments() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        var index = 0
+        while index < args.count {
+            switch args[index] {
+            case "--anchor-x":
+                if index + 1 < args.count { anchorX = CGFloat(Double(args[index + 1]) ?? 0) }
+                index += 2
+            case "--anchor-y":
+                if index + 1 < args.count { anchorY = CGFloat(Double(args[index + 1]) ?? 0) }
+                index += 2
+            case "--parent-pid":
+                if index + 1 < args.count { parentPID = pid_t(args[index + 1]) ?? 0 }
+                index += 2
+            default:
+                index += 1
+            }
+        }
+    }
+
+    private func observeParent() {
+        guard parentPID > 1 else { return }
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            if kill(self.parentPID, 0) != 0 {
+                NSApp.terminate(nil)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        parentTimer = timer
+    }
+
+    private func setupPanel() {
+        let size = restoredDialogSize()
+        var target = NSRect(x: anchorX - size.width, y: anchorY, width: size.width, height: size.height)
+        if let visible = NSScreen.main?.visibleFrame {
+            target.origin.x = max(visible.minX, min(target.origin.x, visible.maxX - target.width))
+            target.origin.y = max(visible.minY, min(target.origin.y, visible.maxY - target.height))
+        }
+        panel = DialogPanel(contentRect: target, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.isMovableByWindowBackground = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        web = makeWebView(frame: NSRect(origin: .zero, size: target.size))
+        panel.contentView = web
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func makeWebView(frame: NSRect) -> DialogWebView {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "bridge")
+        config.userContentController.addUserScript(WKUserScript(
+            source: "window.__DIALOG_ONLY__ = true;",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        let web = DialogWebView(frame: frame, configuration: config)
+        web.setValue(false, forKey: "drawsBackground")
+        web.autoresizingMask = [.width, .height]
+        web.allowsBackForwardNavigationGestures = false
+        if let resources = appResourcesURL() {
+            web.loadFileURL(resources.appendingPathComponent("ui.html"), allowingReadAccessTo: resources)
+        }
+        return web
+    }
+
+    private func restoredDialogSize() -> NSSize {
+        var size = expandedSize
+        if let saved = defaults?.string(forKey: "dialogSize") ?? UserDefaults.standard.string(forKey: "dialogSize") {
+            let parsed = NSSizeFromString(saved)
+            if parsed.width > 0 && parsed.height > 0 { size = parsed }
+        }
+        size.width = max(minDialogSize.width, size.width)
+        size.height = max(minDialogSize.height, size.height)
+        if let visible = NSScreen.main?.visibleFrame {
+            size.width = min(size.width, visible.width)
+            size.height = min(size.height, visible.height)
+        }
+        return size
+    }
+
+    private func startTimers() {
+        let state = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.pollState()
+        }
+        RunLoop.main.add(state, forMode: .common)
+        stateTimer = state
+
+        let chat = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            self?.requestChat()
+        }
+        RunLoop.main.add(chat, forMode: .common)
+        chatTimer = chat
+    }
+
+    private func pollState() {
+        if stateBusy { return }
+        stateBusy = true
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            let snapshot = self.backend.loadState()
+            DispatchQueue.main.async {
+                self.stateBusy = false
+                self.lastState = snapshot
+                self.ensureSelection()
+                self.pushState()
+            }
+        }
+    }
+
+    private func ensureSelection() {
+        let spaces = lastState?.spaces ?? []
+        if let current = selectedSpaceId, spaces.contains(where: { $0.id == current }) { return }
+        let chosen = spaces.first(where: { $0.active })
+            ?? spaces.first(where: { $0.status == "working" })
+            ?? spaces.first
+        let next = chosen?.id
+        if next != selectedSpaceId {
+            selectedSpaceId = next
+            chatGeneration += 1
+            lastChat = nil
+            lastChatJSON = nil
+            requestChat()
+        }
+    }
+
+    private func pushState() {
+        let snapshot = lastState ?? StateSnapshot(spaces: [], machines: [:], cwds: [:],
+                                                   working: false, workingCount: 0, error: nil)
+        let dto = StateDTO(working: snapshot.working, workingCount: snapshot.workingCount,
+                           spaces: snapshot.spaces, machines: snapshot.machines,
+                           selectedSpaceId: selectedSpaceId, dialogOpen: true,
+                           error: snapshot.error)
+        let json = Logic.encodeJSON(dto)
+        evaluate("if (window.applyState) window.applyState(\(json));")
+    }
+
+    private func pushChat(_ dto: ChatDTO, force: Bool = false) {
+        let json = Logic.encodeJSON(dto)
+        if !force && json == lastChatJSON { return }
+        lastChatJSON = json
+        evaluate("if (window.applyChat) window.applyChat(\(json));")
+    }
+
+    private func selectedSpace() -> SpaceDTO? {
+        guard let id = selectedSpaceId else { return nil }
+        return lastState?.spaces.first(where: { $0.id == id })
+    }
+
+    private func requestChat() {
+        guard let snapshot = lastState, let space = selectedSpace() else { return }
+        if chatBusy {
+            chatDirty = true
+            return
+        }
+        chatBusy = true
+        chatGeneration += 1
+        let generation = chatGeneration
+        let spaceId = space.id
+        let terminal = space.terminal
+        let cwd = terminal.flatMap { snapshot.cwds[$0] } ?? ""
+        let machine = space.machine
+        let status = space.status
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            let dto: ChatDTO
+            if let terminal = terminal, !terminal.isEmpty, !cwd.isEmpty {
+                dto = self.backend.loadChat(spaceId: spaceId, terminal: terminal, cwd: cwd,
+                                            machine: machine, status: status)
+            } else {
+                dto = ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [], error: nil)
+            }
+            DispatchQueue.main.async {
+                self.chatBusy = false
+                if generation == self.chatGeneration && self.selectedSpaceId == spaceId {
+                    self.lastChat = dto
+                    self.pushChat(dto)
+                }
+                if self.chatDirty {
+                    self.chatDirty = false
+                    self.requestChat()
+                }
+            }
+        }
+    }
+
+    private func evaluate(_ script: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, !self.closing, let web = self.web else { return }
+            web.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+
+    private func applyDrag(dx: CGFloat, dy: CGFloat) {
+        var frame = panel.frame
+        frame.origin.x += dx
+        frame.origin.y -= dy
+        panel.setFrameOrigin(frame.origin)
+    }
+
+    private func applyResize(corner: String, dx: CGFloat, dy: CGFloat) {
+        let frame = panel.frame
+        var left = frame.minX
+        var right = frame.maxX
+        var bottom = frame.minY
+        var top = frame.maxY
+        switch corner {
+        case "tl": left += dx; top -= dy
+        case "tr": right += dx; top -= dy
+        case "bl": left += dx; bottom -= dy
+        case "br": right += dx; bottom -= dy
+        default: return
+        }
+        if right - left < minDialogSize.width {
+            if corner == "tl" || corner == "bl" { left = right - minDialogSize.width }
+            else { right = left + minDialogSize.width }
+        }
+        if top - bottom < minDialogSize.height {
+            if corner == "tl" || corner == "tr" { top = bottom + minDialogSize.height }
+            else { bottom = top - minDialogSize.height }
+        }
+        panel.setFrame(NSRect(x: left, y: bottom, width: right - left, height: top - bottom), display: true)
+    }
+
+    private func finishResize() {
+        if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
+            var frame = panel.frame
+            if frame.width <= visible.width {
+                frame.origin.x = max(visible.minX, min(frame.origin.x, visible.maxX - frame.width))
+            }
+            if frame.height <= visible.height {
+                frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - frame.height))
+            }
+            panel.setFrameOrigin(frame.origin)
+        }
+        defaults?.set(NSStringFromSize(panel.frame.size), forKey: "dialogSize")
+    }
+
+    private func closeAndQuit() {
+        guard !closing else { return }
+        closing = true
+        defaults?.set(NSStringFromSize(panel.frame.size), forKey: "dialogSize")
+        web?.evaluateJavaScript("if (window.setExpanded) window.setExpanded(false);", completionHandler: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func handleSend(id: Int, terminal: String, text: String) {
+        guard !terminal.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            let result = runProcess(self.backend.hc, ["send", terminal, text], timeout: 30)
+            let ok = result.code == 0
+            var message = ""
+            if !ok {
+                let raw = result.err.isEmpty ? result.out : result.err
+                let detail = firstLine(String(decoding: raw, as: UTF8.self))
+                message = detail.isEmpty ? "hc send 失败（退出码 \(result.code)）" : detail
+            }
+            let dto = SendResultDTO(id: id, ok: ok, error: message)
+            let json = Logic.encodeJSON(dto)
+            DispatchQueue.main.async {
+                self.evaluate("if (window.onSendResult) window.onSendResult(\(json));")
+            }
+        }
+    }
+
+    private func handleAnswer(id: Int, terminal: String, answers: [[String: Any]],
+                              questions: [[String: Any]], cancel: Bool) {
+        guard !terminal.isEmpty else {
+            let dto = AnswerResultDTO(id: id, ok: false, error: "没有可发送的终端")
+            let json = Logic.encodeJSON(dto)
+            evaluate("if (window.onAnswerResult) window.onAnswerResult(\(json));")
+            return
+        }
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            let built = Logic.answerSteps(terminal: terminal, answers: answers, questions: questions, cancel: cancel)
+            var ok = built.error == nil
+            var message = built.error ?? ""
+            if ok {
+                for step in built.steps {
+                    let result = runProcess(self.backend.hc, step, timeout: 15)
+                    if result.code != 0 {
+                        let raw = result.err.isEmpty ? result.out : result.err
+                        let detail = firstLine(String(decoding: raw, as: UTF8.self))
+                        ok = false
+                        message = detail.isEmpty ? "hc 命令失败（退出码 \(result.code)）" : detail
+                        break
+                    }
+                    usleep(140_000)
+                }
+            }
+            let dto = AnswerResultDTO(id: id, ok: ok, error: message)
+            let json = Logic.encodeJSON(dto)
+            DispatchQueue.main.async {
+                self.evaluate("if (window.onAnswerResult) window.onAnswerResult(\(json));")
+            }
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        switch type {
+        case "ready":
+            pushState()
+            if let dto = lastChat, dto.spaceId == selectedSpaceId { pushChat(dto, force: true) }
+            evaluate("if (window.onDialogShown) window.onDialogShown();")
+        case "closeDialog":
+            closeAndQuit()
+        case "selectSpace":
+            guard let id = body["id"] as? String else { return }
+            if id != selectedSpaceId {
+                selectedSpaceId = id
+                chatGeneration += 1
+                lastChat = nil
+                lastChatJSON = nil
+                pushState()
+                let herdrApp = backend.herdrApp
+                workQueue.async {
+                    _ = runProcess(herdrApp, ["do", "space.select", "--id", id], timeout: 8)
+                }
+                let loading = ChatDTO(spaceId: id, terminal: selectedSpace()?.terminal,
+                                      status: selectedSpace()?.status, messages: [], questionnaires: [], error: nil)
+                pushChat(loading, force: true)
+                requestChat()
+            }
+        case "drag":
+            let dx = (body["dx"] as? NSNumber)?.doubleValue ?? 0
+            let dy = (body["dy"] as? NSNumber)?.doubleValue ?? 0
+            applyDrag(dx: CGFloat(dx), dy: CGFloat(dy))
+        case "dragEnd":
+            break
+        case "resize":
+            let corner = body["corner"] as? String ?? ""
+            let dx = (body["dx"] as? NSNumber)?.doubleValue ?? 0
+            let dy = (body["dy"] as? NSNumber)?.doubleValue ?? 0
+            applyResize(corner: corner, dx: CGFloat(dx), dy: CGFloat(dy))
+        case "resizeEnd":
+            finishResize()
+        case "openURL":
+            let urlString = body["url"] as? String ?? ""
+            if let url = URL(string: urlString),
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" || scheme == "mailto" {
+                NSWorkspace.shared.open(url)
+            }
+        case "answerQuestion":
+            let id = (body["id"] as? NSNumber)?.intValue ?? 0
+            let terminal = body["terminal"] as? String ?? ""
+            let answers = body["answers"] as? [[String: Any]] ?? []
+            let questions = body["questions"] as? [[String: Any]] ?? []
+            let cancel = body["cancel"] as? Bool ?? false
+            handleAnswer(id: id, terminal: terminal, answers: answers, questions: questions, cancel: cancel)
+        case "send":
+            let id = (body["id"] as? NSNumber)?.intValue ?? 0
+            let terminal = body["terminal"] as? String ?? ""
+            let text = body["text"] as? String ?? ""
+            handleSend(id: id, terminal: terminal, text: text)
+        default:
+            break
+        }
+    }
+}
+
+@main
+struct DialogMain {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = DialogAppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}

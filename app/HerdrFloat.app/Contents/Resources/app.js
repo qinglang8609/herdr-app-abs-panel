@@ -260,8 +260,6 @@
     }
   }
 
-  const pill = document.getElementById('pill');
-  const petImg = document.getElementById('pet-img');
   const inputEl = document.getElementById('input');
   const inputWrap = document.getElementById('input-wrap');
   const sendBtn = document.getElementById('send-btn');
@@ -286,88 +284,6 @@
   let pendingSend = null;
   let sendSeq = 0;
   let popoverOpen = false;
-  let previousStatuses = new Map();
-  let taskSeq = 0;
-  const pendingTaskRequests = new Map();
-  const PET_FRAMES = ['idle', 'blink', 'react', 'drag', 'point_N', 'point_NE', 'point_E', 'point_SE', 'point_S', 'point_SW', 'point_W', 'point_NW'];
-  let petState = '';
-  let petWorking = false;
-  let petBlocked = false;
-  let petDragging = false;
-  let petFrameTimer = null;
-  let petBlinkTimer = null;
-  let petBlinkOffTimer = null;
-  let petCelebrateTimer = null;
-  for (const frame of PET_FRAMES) {
-    const preload = new Image();
-    preload.src = `pet/${frame}.png`;
-  }
-
-  function setPetImage(name) {
-    const src = `pet/${name}.png`;
-    if (petImg.getAttribute('src') !== src) petImg.src = src;
-  }
-
-  function stopPetTimers() {
-    if (petFrameTimer) { clearInterval(petFrameTimer); petFrameTimer = null; }
-    clearTimeout(petBlinkTimer); petBlinkTimer = null;
-    clearTimeout(petBlinkOffTimer); petBlinkOffTimer = null;
-  }
-
-  function scheduleBlink() {
-    clearTimeout(petBlinkTimer);
-    petBlinkTimer = setTimeout(() => {
-      if (petState === 'idle' && !petDragging) {
-        setPetImage('blink');
-        petBlinkOffTimer = setTimeout(() => {
-          if (petState === 'idle' && !petDragging) setPetImage('idle');
-        }, 150);
-      }
-      scheduleBlink();
-    }, 2600 + Math.random() * 2600);
-  }
-
-  function applyPetState(working, blocked, force = false) {
-    petWorking = working;
-    petBlocked = blocked;
-    if (petDragging && !force) return;
-    const next = working ? 'working' : blocked ? 'blocked' : 'idle';
-    if (!force && next === petState) return;
-    petState = next;
-    stopPetTimers();
-    clearTimeout(petCelebrateTimer);
-    pill.classList.remove('idle', 'blocked', 'working', 'celebrate');
-    pill.classList.add(next);
-    if (next === 'working') {
-      const frames = ['point_N', 'point_NE', 'point_E', 'point_SE', 'point_S', 'point_SW', 'point_W', 'point_NW'];
-      let index = 0;
-      setPetImage(frames[0]);
-      petFrameTimer = setInterval(() => {
-        if (petDragging) return;
-        index = (index + 1) % frames.length;
-        setPetImage(frames[index]);
-      }, 600);
-    } else if (next === 'blocked') {
-      setPetImage('react');
-    } else {
-      setPetImage('idle');
-      scheduleBlink();
-    }
-  }
-
-  function petCelebrate() {
-    if (document.body.classList.contains('expanded') || petDragging) return;
-    stopPetTimers();
-    petState = 'celebrate';
-    pill.classList.remove('idle', 'blocked', 'working');
-    pill.classList.add('celebrate');
-    setPetImage('react');
-    clearTimeout(petCelebrateTimer);
-    petCelebrateTimer = setTimeout(() => {
-      if (petState === 'celebrate') applyPetState(petWorking, petBlocked, true);
-    }, 950);
-  }
-
   function makeDraggable(node, onRelease, ignoreButtons = true) {
     let drag = null;
     node.addEventListener('pointerdown', (event) => {
@@ -466,29 +382,6 @@
     const previousSelection = state ? state.selectedSpaceId : undefined;
     state = next;
 
-    const hasBlocked = (next.spaces || []).some((space) => space.status === 'blocked');
-    applyPetState(Boolean(next.working), hasBlocked);
-    pill.setAttribute('aria-label', next.working
-      ? `${next.workingCount} 个 AI 运行中，点击打开对话`
-      : '星绫，点击打开对话');
-    pill.title = next.working ? `${next.workingCount} 个 AI 运行中` : '星绫';
-
-    const nextStatuses = new Map();
-    const finishedSpaces = [];
-    for (const space of next.spaces || []) {
-      const status = space.status || '';
-      nextStatuses.set(space.id, status);
-      const was = previousStatuses.get(space.id);
-      if (was === 'working' && (status === 'done' || status === 'idle' || status === '')) {
-        finishedSpaces.push({ id: space.id, name: space.name || '' });
-      }
-    }
-    previousStatuses = nextStatuses;
-    if (finishedSpaces.length && !document.body.classList.contains('expanded')) {
-      petCelebrate();
-      for (const space of finishedSpaces) requestTaskText(space);
-    }
-
     const liveSpaces = new Set((state.spaces || []).map((space) => space.id));
     for (const spaceId of [...pendingBySpace.keys()]) {
       if (!liveSpaces.has(spaceId)) pendingBySpace.delete(spaceId);
@@ -507,36 +400,6 @@
     renderHeader();
     if (previousSelection !== state.selectedSpaceId) renderChat();
     updateComposer();
-  }
-
-  function requestTaskText(space) {
-    const id = ++taskSeq;
-    pendingTaskRequests.set(id, { spaceId: space.id, name: space.name });
-    post({ type: 'taskText', id, spaceId: space.id });
-  }
-
-  function trimChars(text, max) {
-    const plain = String(text || '')
-      .replace(/```[\s\S]*?```/g, ' ')
-      .replace(/`([^`]*)`/g, '$1')
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-      .replace(/[*_#>~]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const chars = Array.from(plain);
-    if (chars.length <= max) return chars.join('');
-    return chars.slice(0, max - 1).join('') + '…';
-  }
-
-  function onTaskText(result) {
-    if (!result || typeof result !== 'object') return;
-    const request = pendingTaskRequests.get(result.id);
-    if (!request) return;
-    pendingTaskRequests.delete(result.id);
-    if (document.body.classList.contains('expanded')) return;
-    const name = trimChars(request.name, 14) || '工作区';
-    const task = trimChars(result.text, 10);
-    post({ type: 'showDonePopup', text: task ? `${name} · ${task}` : `${name} 完成` });
   }
 
   function applyChat(next) {
@@ -1034,7 +897,6 @@
   function setExpanded(isOpen) {
     if (isOpen) {
       document.body.classList.remove('closing');
-      pendingTaskRequests.clear();
       document.body.classList.add('expanded');
       closePopover();
     } else {
@@ -1047,23 +909,6 @@
   function finishCollapse() {
     document.body.classList.remove('expanded', 'closing');
   }
-
-  // Pet: drag to move, click to expand/collapse.
-  makeDraggable(pill, () => post({ type: 'toggleDialog' }), false);
-  pill.addEventListener('click', (event) => event.preventDefault());
-  pill.addEventListener('pointerdown', () => {
-    petDragging = true;
-    stopPetTimers();
-    pill.classList.remove('idle', 'blocked', 'working', 'celebrate');
-    setPetImage('drag');
-  });
-  const petRelease = () => {
-    if (!petDragging) return;
-    petDragging = false;
-    applyPetState(petWorking, petBlocked, true);
-  };
-  pill.addEventListener('pointerup', petRelease);
-  pill.addEventListener('pointercancel', petRelease);
 
   // Card header: drag to move.
   document.querySelectorAll('.drag-handle').forEach((handle) => makeDraggable(handle));
@@ -1148,12 +993,11 @@
   window.applyChat = applyChat;
   window.onSendResult = onSendResult;
   window.onAnswerResult = onAnswerResult;
-  window.onTaskText = onTaskText;
   window.onDialogShown = onDialogShown;
   window.setExpanded = setExpanded;
   window.finishCollapse = finishCollapse;
 
+  if (window.__DIALOG_ONLY__) document.body.classList.add('expanded');
   updateComposer();
-  applyPetState(false, false, true);
   post({ type: 'ready' });
 })();
