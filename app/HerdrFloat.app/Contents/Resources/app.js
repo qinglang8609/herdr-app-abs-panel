@@ -505,7 +505,7 @@
     document.getElementById('conn-error').textContent = state.error || '';
     renderSpaces();
     renderHeader();
-    renderChat();
+    if (previousSelection !== state.selectedSpaceId) renderChat();
     updateComposer();
   }
 
@@ -1137,8 +1137,6 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !event.isComposing) {
-      event.preventDefault();
-      event.stopPropagation();
       if (popoverOpen) closePopover();
       else post({ type: 'closeDialog' });
     }
