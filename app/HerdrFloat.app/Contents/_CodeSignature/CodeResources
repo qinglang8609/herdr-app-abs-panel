@@ -6,11 +6,59 @@
 	<dict>
 		<key>Resources/app.js</key>
 		<data>
-		TXHKBa/3zX0kDW0kA/rpVvhGwCE=
+		krNsFfiZiKHNuxezswg/q6mxYEM=
 		</data>
 		<key>Resources/parse_session.js</key>
 		<data>
 		BFa+6A6dRkgWQgCfEvyCLtKmfAA=
+		</data>
+		<key>Resources/pet/blink.png</key>
+		<data>
+		/EC3fn1wCYDUU2z22u/TdxyulY0=
+		</data>
+		<key>Resources/pet/drag.png</key>
+		<data>
+		p47v94JsGHzejKUuZvDed8EED1s=
+		</data>
+		<key>Resources/pet/idle.png</key>
+		<data>
+		vB60rhfxygxDiyJ1bZFxeSDx7c4=
+		</data>
+		<key>Resources/pet/point_E.png</key>
+		<data>
+		/E82fM6v7vA+rI5pJMfAs6k1jdY=
+		</data>
+		<key>Resources/pet/point_N.png</key>
+		<data>
+		fvbvKQCJrQpr+gRPJj57/+ItkhI=
+		</data>
+		<key>Resources/pet/point_NE.png</key>
+		<data>
+		ZvLXCYG8++XvFCsZOWwDMQqTSiY=
+		</data>
+		<key>Resources/pet/point_NW.png</key>
+		<data>
+		xRWr+2gwVinf6kBf+M+YHIKmYKI=
+		</data>
+		<key>Resources/pet/point_S.png</key>
+		<data>
+		pUmHutqckkSRQyWyUNZWxXOjVfY=
+		</data>
+		<key>Resources/pet/point_SE.png</key>
+		<data>
+		jnBJ1VXL3hrhM9ex5OAS+rlLR2Q=
+		</data>
+		<key>Resources/pet/point_SW.png</key>
+		<data>
+		rrM79FE92QefwMDLdvyzNU7tSLo=
+		</data>
+		<key>Resources/pet/point_W.png</key>
+		<data>
+		ECZW6VlpEw3ggwSohNfk3SDHvro=
+		</data>
+		<key>Resources/pet/react.png</key>
+		<data>
+		iO7M6NYxlolYwSYFKUbKV7idhVk=
 		</data>
 		<key>Resources/popup.html</key>
 		<data>
@@ -18,11 +66,11 @@
 		</data>
 		<key>Resources/style.css</key>
 		<data>
-		odkC/Y/G+4ls/SfxDLYK/lpXRLs=
+		3saK+6Efzjv3DFuNM9RTcByQmw4=
 		</data>
 		<key>Resources/ui.html</key>
 		<data>
-		UoaeN/Z/1h5rTcjFSs+KlvImaA0=
+		sfdvJR0jpkY6x21NaLwoQZGVnnc=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -31,7 +79,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			+KL/qv3Jq6hNyf7heYQvy9B0o2xZNvXHGCRHLPbJ6xw=
+			ovCB/Fl94b8XYf0yPFSPZU7abPBVXX4CSQ0Fa2AEJSQ=
 			</data>
 		</dict>
 		<key>Resources/parse_session.js</key>
@@ -39,6 +87,90 @@
 			<key>hash2</key>
 			<data>
 			photZugUtabZbb+DhxDykLEfwPfBmqYveH3+aflm7pY=
+			</data>
+		</dict>
+		<key>Resources/pet/blink.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			bFUtOkAve+Fz2m2uvstE0kRkrkcj6Ubs+G3wf8LX2vI=
+			</data>
+		</dict>
+		<key>Resources/pet/drag.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			69dbv3JcQ9I/Bfcswc08UqaaQEmp/1FoJLjVfVv+i2Q=
+			</data>
+		</dict>
+		<key>Resources/pet/idle.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			EWF03mUbLw95Mz/O5wz5R+ldAEkGZzLRBPCPJTvxQNQ=
+			</data>
+		</dict>
+		<key>Resources/pet/point_E.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			ASl/l4YTQBXwzVutaaG/QOkqZiOiTCt1JtrgvdTFw8w=
+			</data>
+		</dict>
+		<key>Resources/pet/point_N.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			RGYWsN8ujRzi6+WmLHKZ/gtOG6Ib1itlziW4Q7Ju/xY=
+			</data>
+		</dict>
+		<key>Resources/pet/point_NE.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			Sg5TZQkAGJj3UxhcRwsmpSQZwSse5gnmHvKuv5/kQYA=
+			</data>
+		</dict>
+		<key>Resources/pet/point_NW.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			Q86I0J0yGdobVAJ1Zx1/kdlMIpe4lJ6AbAVWAGN1PAU=
+			</data>
+		</dict>
+		<key>Resources/pet/point_S.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			XCz0lYJfkn5Uq34Ibf6/k6Ds+g1UwYFVnl8OXdncdvY=
+			</data>
+		</dict>
+		<key>Resources/pet/point_SE.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			JOQKHcSkhWM5wiPF/CbvT9APbTfcX7Pe2FHC50UNw5Q=
+			</data>
+		</dict>
+		<key>Resources/pet/point_SW.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			9e+pzhhXfi5QvRMfPsrg6ffH4SEAq0K8GNYbDdJno1w=
+			</data>
+		</dict>
+		<key>Resources/pet/point_W.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			YJVXhrFpothNTKvyZXXdSkXdet+dtNQMtGOCeAFa8YM=
+			</data>
+		</dict>
+		<key>Resources/pet/react.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			uCvO20lx7G5ffba2wPJDwkqD5+2Ri9fni4XD+s4T15c=
 			</data>
 		</dict>
 		<key>Resources/popup.html</key>
@@ -52,14 +184,14 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			+IF4qPB7YxgM4M2kGjtkyDlNsF88CrIGTWo/0P9JcXk=
+			Uv9vOjpAgUXPnUoZy0Xv3ugFzkV6Dhi7Iyq8o63WzfU=
 			</data>
 		</dict>
 		<key>Resources/ui.html</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			7AF/ZHjM4EImXz7BrgiVHO8eOTHtq/h19JssXvqiOs0=
+			2HBXn+zX9tzLX/u7e5em4WGa4IgrV/60Thp90uBkwh0=
 			</data>
 		</dict>
 	</dict>

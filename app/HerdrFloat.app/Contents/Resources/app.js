@@ -261,6 +261,7 @@
   }
 
   const pill = document.getElementById('pill');
+  const petImg = document.getElementById('pet-img');
   const inputEl = document.getElementById('input');
   const inputWrap = document.getElementById('input-wrap');
   const sendBtn = document.getElementById('send-btn');
@@ -288,6 +289,84 @@
   let previousStatuses = new Map();
   let taskSeq = 0;
   const pendingTaskRequests = new Map();
+  const PET_FRAMES = ['idle', 'blink', 'react', 'drag', 'point_N', 'point_NE', 'point_E', 'point_SE', 'point_S', 'point_SW', 'point_W', 'point_NW'];
+  let petState = '';
+  let petWorking = false;
+  let petBlocked = false;
+  let petDragging = false;
+  let petFrameTimer = null;
+  let petBlinkTimer = null;
+  let petBlinkOffTimer = null;
+  let petCelebrateTimer = null;
+  for (const frame of PET_FRAMES) {
+    const preload = new Image();
+    preload.src = `pet/${frame}.png`;
+  }
+
+  function setPetImage(name) {
+    const src = `pet/${name}.png`;
+    if (petImg.getAttribute('src') !== src) petImg.src = src;
+  }
+
+  function stopPetTimers() {
+    if (petFrameTimer) { clearInterval(petFrameTimer); petFrameTimer = null; }
+    clearTimeout(petBlinkTimer); petBlinkTimer = null;
+    clearTimeout(petBlinkOffTimer); petBlinkOffTimer = null;
+  }
+
+  function scheduleBlink() {
+    clearTimeout(petBlinkTimer);
+    petBlinkTimer = setTimeout(() => {
+      if (petState === 'idle' && !petDragging) {
+        setPetImage('blink');
+        petBlinkOffTimer = setTimeout(() => {
+          if (petState === 'idle' && !petDragging) setPetImage('idle');
+        }, 150);
+      }
+      scheduleBlink();
+    }, 2600 + Math.random() * 2600);
+  }
+
+  function applyPetState(working, blocked, force = false) {
+    petWorking = working;
+    petBlocked = blocked;
+    if (petDragging && !force) return;
+    const next = working ? 'working' : blocked ? 'blocked' : 'idle';
+    if (!force && next === petState) return;
+    petState = next;
+    stopPetTimers();
+    clearTimeout(petCelebrateTimer);
+    pill.classList.remove('idle', 'blocked', 'working', 'celebrate');
+    pill.classList.add(next);
+    if (next === 'working') {
+      const frames = ['point_N', 'point_NE', 'point_E', 'point_SE', 'point_S', 'point_SW', 'point_W', 'point_NW'];
+      let index = 0;
+      setPetImage(frames[0]);
+      petFrameTimer = setInterval(() => {
+        if (petDragging) return;
+        index = (index + 1) % frames.length;
+        setPetImage(frames[index]);
+      }, 600);
+    } else if (next === 'blocked') {
+      setPetImage('react');
+    } else {
+      setPetImage('idle');
+      scheduleBlink();
+    }
+  }
+
+  function petCelebrate() {
+    if (document.body.classList.contains('expanded') || petDragging) return;
+    stopPetTimers();
+    petState = 'celebrate';
+    pill.classList.remove('idle', 'blocked', 'working');
+    pill.classList.add('celebrate');
+    setPetImage('react');
+    clearTimeout(petCelebrateTimer);
+    petCelebrateTimer = setTimeout(() => {
+      if (petState === 'celebrate') applyPetState(petWorking, petBlocked, true);
+    }, 950);
+  }
 
   function makeDraggable(node, onRelease, ignoreButtons = true) {
     let drag = null;
@@ -387,11 +466,12 @@
     const previousSelection = state ? state.selectedSpaceId : undefined;
     state = next;
 
-    pill.classList.toggle('working', Boolean(next.working));
+    const hasBlocked = (next.spaces || []).some((space) => space.status === 'blocked');
+    applyPetState(Boolean(next.working), hasBlocked);
     pill.setAttribute('aria-label', next.working
       ? `${next.workingCount} 个 AI 运行中，点击打开对话`
-      : '正常，点击打开对话');
-    pill.title = next.working ? `${next.workingCount} 个 AI 运行中` : '正常';
+      : '星绫，点击打开对话');
+    pill.title = next.working ? `${next.workingCount} 个 AI 运行中` : '星绫';
 
     const nextStatuses = new Map();
     const finishedSpaces = [];
@@ -405,6 +485,7 @@
     }
     previousStatuses = nextStatuses;
     if (finishedSpaces.length && !document.body.classList.contains('expanded')) {
+      petCelebrate();
       for (const space of finishedSpaces) requestTaskText(space);
     }
 
@@ -967,9 +1048,22 @@
     document.body.classList.remove('expanded', 'closing');
   }
 
-  // Pill: drag to move, click to expand/collapse.
+  // Pet: drag to move, click to expand/collapse.
   makeDraggable(pill, () => post({ type: 'toggleDialog' }), false);
   pill.addEventListener('click', (event) => event.preventDefault());
+  pill.addEventListener('pointerdown', () => {
+    petDragging = true;
+    stopPetTimers();
+    pill.classList.remove('idle', 'blocked', 'working', 'celebrate');
+    setPetImage('drag');
+  });
+  const petRelease = () => {
+    if (!petDragging) return;
+    petDragging = false;
+    applyPetState(petWorking, petBlocked, true);
+  };
+  pill.addEventListener('pointerup', petRelease);
+  pill.addEventListener('pointercancel', petRelease);
 
   // Card header: drag to move.
   document.querySelectorAll('.drag-handle').forEach((handle) => makeDraggable(handle));
@@ -1058,5 +1152,6 @@
   window.finishCollapse = finishCollapse;
 
   updateComposer();
+  applyPetState(false, false, true);
   post({ type: 'ready' });
 })();
