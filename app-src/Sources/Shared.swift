@@ -226,38 +226,36 @@ final class BubbleView: NSView {
         didSet { needsDisplay = true }
     }
 
+    override var isFlipped: Bool { true }
+
     override func draw(_ dirtyRect: NSRect) {
-        let bubbleRect = NSRect(x: 0.5, y: 6.5, width: bounds.width - 1, height: 26)
+        let bubbleRect = NSRect(x: 0.5, y: 0.5, width: bounds.width - 1, height: 26)
         let fill = NSColor(calibratedRed: 47 / 255.0, green: 52 / 255.0, blue: 61 / 255.0, alpha: 1)
-        let stroke = NSColor(calibratedRed: 176 / 255.0, green: 183 / 255.0, blue: 195 / 255.0, alpha: 0.28)
         let path = NSBezierPath(roundedRect: bubbleRect, xRadius: 13, yRadius: 13)
         fill.setFill()
         path.fill()
-        stroke.setStroke()
-        path.lineWidth = 1
-        path.stroke()
 
         let tail = NSBezierPath()
-        tail.move(to: NSPoint(x: 24, y: 7))
-        tail.line(to: NSPoint(x: 36, y: 7))
-        tail.line(to: NSPoint(x: 30, y: 0.5))
+        tail.move(to: NSPoint(x: 24, y: 26))
+        tail.line(to: NSPoint(x: 36, y: 26))
+        tail.line(to: NSPoint(x: 30, y: 33))
         tail.close()
         fill.setFill()
         tail.fill()
-        stroke.setStroke()
-        tail.lineWidth = 1
-        tail.stroke()
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        paragraph.alignment = .left
+        paragraph.alignment = .center
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
             .foregroundColor: NSColor(calibratedRed: 230 / 255.0, green: 235 / 255.0, blue: 245 / 255.0, alpha: 1),
             .paragraphStyle: paragraph,
         ]
-        let textRect = NSRect(x: 11, y: 11, width: bounds.width - 22, height: 18)
-        (text as NSString).draw(in: textRect, withAttributes: attrs)
+        let lineHeight = ceil((text as NSString).size(withAttributes: attrs).height)
+        let textRect = NSRect(x: bubbleRect.minX + 11, y: bubbleRect.midY - lineHeight / 2,
+                              width: bubbleRect.width - 22, height: lineHeight)
+        (text as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                attributes: attrs, context: nil)
     }
 }
 
