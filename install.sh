@@ -12,6 +12,15 @@ MODS="$HOME_DIR/mods"
 
 mkdir -p "$MODS" "$HOME_DIR/layouts" "$HOME_DIR/themes"
 
+# HerdrFloat：浮动状态按钮 app，随 abs 一起装到 ~/Applications。
+if [ -d "$SRC/app/HerdrFloat.app" ]; then
+  mkdir -p "$HOME/Applications"
+  pkill -x HerdrFloat >/dev/null 2>&1 || true
+  rm -rf "$HOME/Applications/HerdrFloat.app"
+  cp -R "$SRC/app/HerdrFloat.app" "$HOME/Applications/HerdrFloat.app"
+  open -g "$HOME/Applications/HerdrFloat.app" >/dev/null 2>&1 || true
+fi
+
 # abs：整套界面一个模块。复制而不是软链——里面带 svg 图标，
 # image() 读不了软链接（会画成空方块）。
 for m in abs agent2api changes-mine files-mine; do
@@ -49,4 +58,4 @@ if command -v herdr-app >/dev/null 2>&1; then
   herdr-app do layout.switch --name abs >/dev/null 2>&1 || true
 fi
 
-echo "装好了：abs / agent2api / changes-mine / files-mine，布局 abs。重启 herdr-app 生效。"
+echo "装好了：abs / agent2api / changes-mine / files-mine / HerdrFloat，布局 abs。重启 herdr-app 生效。"

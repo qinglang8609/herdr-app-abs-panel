@@ -10,10 +10,15 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, machines, run, theme, shared, setShared, openOverlay, pickFolder, window as win } from "herdr";
+import { spaces, panes, machines, run, theme, shared, setShared, openOverlay, pickFolder, window as win, exec, home } from "herdr";
 import { icon, alpha, own, age, lead, machineOf, diffStat, readAppearance, writeAppearance, installThemes, APPEARANCES } from "./lib.js";
 
 const ROW = 30;
+
+const FLOAT_APP = `${home()}/Applications/HerdrFloat.app`;
+function launchFloating() {
+  exec("sh", ["-c", `pgrep -x HerdrFloat >/dev/null 2>&1 || open -g '${FLOAT_APP}'`]).catch(() => {});
+}
 
 // What a thread is called: its name when someone named it, else what its
 // terminal says it is doing (agents set their title), else "Thread 2".
@@ -30,6 +35,7 @@ export class SideTop {
   init(cx) {
     cx.spawn(async () => {
       await installThemes();
+      if (shared("herdrfloat.visible") ?? true) launchFloating();
     });
   }
 
@@ -37,6 +43,7 @@ export class SideTop {
     const t = theme();
     const w = win() ?? {};
     const mac = w.platform === "macos" && !w.fullscreen;
+    const floatVisible = shared("herdrfloat.visible") ?? true;
     return h_flex()
       .size_full()
       .pl(mac ? 84 : 14)
@@ -44,6 +51,24 @@ export class SideTop {
       .gap(2)
       .items_center()
       .child(div().flex_1())
+      .child(
+        own(
+          div()
+            .id("st-float-toggle")
+            .p(6)
+            .rounded(7)
+            .text_color(t.muted)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .tooltip(floatVisible ? "Hide floating button" : "Show floating button")
+            .on_click(() => {
+              const next = !floatVisible;
+              setShared("herdrfloat.visible", next);
+              if (next) launchFloating();
+            })
+            .child(svg(icon(floatVisible ? "float-pill" : "float-pill-off")).size(16)),
+        ),
+      )
       .child(
         own(
           div()

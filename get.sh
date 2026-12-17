@@ -50,7 +50,7 @@ mkdir -p "$DEST"
 stage="$DEST/.staging"
 rm -rf "$stage"
 mkdir -p "$stage"
-ITEMS="mods detail themes layouts"
+ITEMS="mods detail themes layouts app"
 for item in $ITEMS; do
   [ -d "$src/$item" ] && cp -R "$src/$item" "$stage/" || true
 done
