@@ -435,7 +435,14 @@
   }
 
   function trimChars(text, max) {
-    const chars = Array.from(String(text || '').replace(/\s+/g, ' ').trim());
+    const plain = String(text || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/[*_#>~]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const chars = Array.from(plain);
     if (chars.length <= max) return chars.join('');
     return chars.slice(0, max - 1).join('') + '…';
   }
