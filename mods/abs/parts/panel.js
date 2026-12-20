@@ -1219,10 +1219,8 @@ export default class AbsPanel extends View {
     const t = theme();
     const first = Boolean(timeline.first);
     const last = Boolean(timeline.last);
-    // 与日志同款时间线：空心状态点 / 完成实心绿点，竖线连到相邻行。
-    const node = done
-      ? div().size(10).flex_none().rounded(5).bg(TINT.green)
-      : div().size(10).flex_none().rounded(5).border_1().border_color(this.stateColor(task)).bg(t.background);
+    // 与日志同款时间线：进行中绿点、完成灰点，竖线统一灰色。
+    const node = div().size(10).flex_none().rounded(5).bg(done ? t.dim : TINT.green);
     // 描述里去掉【结论】和 (完成 ...) 尾巴，那些已经有自己的位置或不要了。
     const cleanNote = (task.note ?? "")
       .replace(/【[^】]*】/g, "")
@@ -1235,7 +1233,7 @@ export default class AbsPanel extends View {
       .cursor_pointer()
       .hover((s) => s.bg(t.chrome))
       .on_click(() => this.openDetail("task", task))
-      .child(div().absolute().left(9).w(2).bg(TINT.green).top(first ? "50%" : 0).bottom(last ? "50%" : 0))
+      .child(div().absolute().left(9.5).w(1).bg(t.border).top(first ? "50%" : 0).bottom(last ? "50%" : 0))
       .child(h_flex().w(20).flex_none().items_center().justify_center().child(node))
       .child(
         v_flex().flex_1().min_w(0).gap(2).px(7).py(5)
@@ -1351,7 +1349,7 @@ export default class AbsPanel extends View {
       .w_full()
       .flex_none()
       .relative()
-      .when(shownOpen.length > 0, (e) => e.child(div().absolute().left(9).w(2).bg(TINT.green).top(0).bottom(0)))
+      .when(shownOpen.length > 0, (e) => e.child(div().absolute().left(9.5).w(1).bg(t.border).top(0).bottom(0)))
       .child(h_flex().w(20).flex_none())
       .child(h_flex().flex_1().min_w(0).gap(5).px(7).pt(7).pb(3).items_center()
         .child(div().flex_none().text_size(FS_META).text_color(t.muted).child("Done"))
