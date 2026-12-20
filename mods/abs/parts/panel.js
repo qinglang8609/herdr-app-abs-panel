@@ -1235,7 +1235,7 @@ export default class AbsPanel extends View {
       .cursor_pointer()
       .hover((s) => s.bg(t.chrome))
       .on_click(() => this.openDetail("task", task))
-      .child(div().absolute().left(10).w(1).bg(t.border).top(first ? "50%" : 0).bottom(last ? "50%" : 0))
+      .child(div().absolute().left(10).w(1).bg(TINT.green).top(first ? "50%" : 0).bottom(last ? "50%" : 0))
       .child(h_flex().w(20).flex_none().items_center().justify_center().child(node))
       .child(
         v_flex().flex_1().min_w(0).gap(2).px(7).py(5)
@@ -1351,7 +1351,7 @@ export default class AbsPanel extends View {
       .w_full()
       .flex_none()
       .relative()
-      .when(shownOpen.length > 0, (e) => e.child(div().absolute().left(10).w(1).bg(t.border).top(0).bottom(0)))
+      .when(shownOpen.length > 0, (e) => e.child(div().absolute().left(10).w(1).bg(TINT.green).top(0).bottom(0)))
       .child(h_flex().w(20).flex_none())
       .child(h_flex().flex_1().min_w(0).gap(5).px(7).pt(7).pb(3).items_center()
         .child(div().flex_none().text_size(FS_META).text_color(t.muted).child("Done"))
