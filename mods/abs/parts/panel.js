@@ -1231,12 +1231,12 @@ export default class AbsPanel extends View {
     const kids = task.children ?? [];
     const meta = [
       ...(task.who ? [div().flex_none().text_size(FS_META).text_color(t.muted).child(task.who)] : []),
-      ...(task.date ? [div().flex_none().text_size(FS_META).text_color(t.dim).child(dateShort(task.date))] : []),
+      ...(task.date ? [div().flex_none().text_size(FS_META).text_color(t.muted).child(dateShort(task.date))] : []),
       ...(Boolean(task.state) && !done && !/进行中/.test(task.state)
         ? [div().flex_none().px(6).py(1).rounded(5).bg(alpha(this.stateBadge(t, task.state), 0.16)).text_size(FS_BADGE).text_color(this.stateBadge(t, task.state)).child(task.state)]
         : []),
     ];
-    return h_flex().w_full().flex_none().relative()
+    return h_flex().w_full().flex_none().rounded(8).relative()
       .cursor_pointer()
       .on_click(() => this.openDetail("task", task))
       .child(div().absolute().left(9.5).w(1).bg(t.border).top(first ? "50%" : 0).bottom(last ? "50%" : 0))
@@ -1253,7 +1253,7 @@ export default class AbsPanel extends View {
           )
           // 第三行：用户 · 时间 · 状态等。
           .when(meta.length > 0, (e) =>
-            e.child(h_flex().w_full().gap(6).items_center().children(meta)),
+            e.child(h_flex().w_full().gap(6).items_center().children(meta).child(div().flex_1())),
           )
           // 子项：在下面按树形列出来，最后一条用 └─。
           .when(kids.length > 0, (e) =>
@@ -1575,7 +1575,7 @@ export default class AbsPanel extends View {
             title = stop > 0 ? head.slice(0, stop + 1) : head;
             detail = stop > 0 ? head.slice(stop + 1).trim() : "";
           }
-          const meta = [e.who, dateShort(e.when), e.kind, ...(e.tags ?? [])].filter(Boolean).join(" · ");
+          const meta = [e.who, dateShort(e.when), e.kind, ...(e.tags ?? [])].filter(Boolean);
           // 最新那条给个实心金点，历史的是空心环。
           const node = div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
           // 竖线用绝对定位画在行里：第一行从节点中心起、最后一行到节点中心止，
@@ -1600,8 +1600,10 @@ export default class AbsPanel extends View {
                   el.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(detail)),
                 )
                 // 第三行：作者 · 时间 · 类型 · 标签
-                .when(Boolean(meta), (el) =>
-                  el.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.muted).child(meta)),
+                .when(meta.length > 0, (el) =>
+                  el.child(h_flex().w_full().min_w(0).gap(6).items_center()
+                    .children(meta.map((x) => div().flex_none().text_size(FS_META).text_color(t.muted).child(x)))
+                    .child(div().flex_1())),
                 ),
             );
         })
@@ -1920,7 +1922,7 @@ export default class AbsPanel extends View {
               .gap(6)
               .items_center()
               .child(div().flex_none().text_size(FS_META).text_color(t.muted).child(whenText(s.mtime)))
-              .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(tokensText(tk)))
+              .child(div().flex_none().text_size(FS_META).text_color(t.muted).child(tokensText(tk)))
               .child(div().flex_1()),
           ),
       )
