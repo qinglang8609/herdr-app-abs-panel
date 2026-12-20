@@ -294,10 +294,10 @@ export class Header {
       ))
       .children(
         [
-          ["sessions", "session", "会话"],
-          ["board", "board", "看板"],
-          ["index", "graph", "图谱"],
-          ["log", "log", "日志"],
+          ["index", "graph", "看板"],
+          ["board", "board", "todo"],
+          ["log", "log", "log"],
+          ["sessions", "session", "pi会话"],
         ].map(([id, glyph, tip]) => {
           const on = reviewOpen && (shared("abs.view") ?? "sessions") === id && reviewActive === "abs";
           return button(

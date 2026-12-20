@@ -1215,13 +1215,14 @@ export default class AbsPanel extends View {
 
   // 一条任务：左边圆圈、标题单行省略、时间靠右，注释缩进在下一行。
   // 作者和状态文字在详情弹窗里，行上只留圆圈颜色看状态（滞留/讨论中另加小徽章）。
-  taskRow(task, done = false) {
+  taskRow(task, done = false, timeline = {}) {
     const t = theme();
-    // 没做完是空心环（颜色 = 状态），做完是实心绿点带勾。
-    const ring = done
-      ? div().size(10).flex_none().rounded(5).bg(TINT.green).flex().items_center().justify_center()
-          .child(div().text_size(7).text_color("#0f1115").child("✓"))
-      : div().size(10).flex_none().rounded(5).border_1().border_color(this.stateColor(task));
+    const first = Boolean(timeline.first);
+    const last = Boolean(timeline.last);
+    // 与日志同款时间线：空心状态点 / 完成实心绿点，竖线连到相邻行。
+    const node = done
+      ? div().size(10).flex_none().rounded(5).bg(TINT.green)
+      : div().size(10).flex_none().rounded(5).border_1().border_color(this.stateColor(task)).bg(t.background);
     // 描述里去掉【结论】和 (完成 ...) 尾巴，那些已经有自己的位置或不要了。
     const cleanNote = (task.note ?? "")
       .replace(/【[^】]*】/g, "")
@@ -1230,83 +1231,85 @@ export default class AbsPanel extends View {
       .trim();
     const detail = cleanNote && cleanNote !== task.title ? cleanNote : "";
     const kids = task.children ?? [];
-    return v_flex().w_full().flex_none().gap(2).px(7).py(5).rounded(8)
+    return h_flex().w_full().flex_none().relative()
       .cursor_pointer()
       .hover((s) => s.bg(t.chrome))
       .on_click(() => this.openDetail("task", task))
-      // 第一行：圆圈 + 标题 + 右侧时间。
-      .child(h_flex().w_full().gap(7).items_center()
-        .child(ring)
-        .child(div().flex_1().min_w(0).truncate().text_size(FS_ITEM).font_medium()
-          .text_color(done ? t.dim : t.foreground)
-          .when(done, (e) => e.line_through())
-          .child(task.title))
-        // 「进行中」是常态，不占位；滞留/搁置/讨论中才挂个小徽章。
-        .when(Boolean(task.state) && !done && !/进行中/.test(task.state), (e) =>
-          e.child(div().flex_none().px(6).py(1).rounded(5).bg(alpha(this.stateBadge(t, task.state), 0.16)).text_size(FS_BADGE).text_color(this.stateBadge(t, task.state)).child(task.state)))
-        .when(Boolean(task.date), (el) =>
-          el.child(div().flex_none().text_size(FS_META).text_color(t.dim).child(dateShort(task.date)))))
-      // 第二行：注释，缩进对齐标题（和圆圈 10 + 间距 7 对齐）。
-      .when(Boolean(detail), (e) =>
-        e.child(div().pl(17).w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(detail)),
-      )
-      // 子项：在下面按树形列出来，最后一条用 └─。
-      .when(kids.length > 0, (e) =>
-        e.child(
-          v_flex()
-            .w_full()
-            .mt(2)
-            .pl(17)
-            .gap(1)
-            .children(
-              kids.map((kid, i) =>
-                h_flex()
-                  .gap(3)
-                  .items_center()
-                  .child(
-                    div()
-                      .flex_none()
-                      .text_size(FS_META)
-                      .text_color(t.dim)
-                      .child(`${i === kids.length - 1 ? "└─" : "├─"} ${kidMark(kid)}`),
-                  )
-                  .child(div().flex_1().min_w(0).truncate().text_size(FS_META).text_color(kidColor(t, kid)).child(kid.text)),
-              ),
-            ),
-        ),
-      )
-      // 双链展开：把 sessions/<id>.md 里的任务缩进列在下面。
-      .when(this.logOpen === task.id, (e) =>
-        e.child(
-          v_flex()
-            .w_full()
-            .mt(2)
-            .pl(17)
-            .gap(2)
-            .when(Boolean(this.logMissing), (x) => x.child(div().text_size(FS_META).text_color(t.ansi1).child(this.logMissing)))
-            .when(this.logTasks.length === 0 && !this.logMissing, (x) => x.child(div().text_size(FS_META).text_color(t.dim).child("这份记录里没有任务")))
-            .children(
-              this.logTasks.map((x) =>
-                v_flex()
-                  .w_full()
-                  .gap(1)
-                  .child(
+      .child(div().absolute().left(10).w(1).bg(t.border).top(first ? "50%" : 0).bottom(last ? "50%" : 0))
+      .child(h_flex().w(20).flex_none().items_center().justify_center().child(node))
+      .child(
+        v_flex().flex_1().min_w(0).gap(2).px(7).py(5)
+          // 第一行：标题 + 徽章 + 右侧时间。
+          .child(h_flex().w_full().gap(7).items_center()
+            .child(div().flex_1().min_w(0).truncate().text_size(FS_ITEM).font_medium()
+              .text_color(done ? t.dim : t.foreground)
+              .when(done, (e) => e.line_through())
+              .child(task.title))
+            // 「进行中」是常态，不占位；滞留/搁置/讨论中才挂个小徽章。
+            .when(Boolean(task.state) && !done && !/进行中/.test(task.state), (e) =>
+              e.child(div().flex_none().px(6).py(1).rounded(5).bg(alpha(this.stateBadge(t, task.state), 0.16)).text_size(FS_BADGE).text_color(this.stateBadge(t, task.state)).child(task.state)))
+            .when(Boolean(task.date), (el) =>
+              el.child(div().flex_none().text_size(FS_META).text_color(t.dim).child(dateShort(task.date)))))
+          // 第二行：注释。
+          .when(Boolean(detail), (e) =>
+            e.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(detail)),
+          )
+          // 子项：在下面按树形列出来，最后一条用 └─。
+          .when(kids.length > 0, (e) =>
+            e.child(
+              v_flex()
+                .w_full()
+                .mt(2)
+                .gap(1)
+                .children(
+                  kids.map((kid, i) =>
                     h_flex()
-                      .gap(5)
+                      .gap(3)
                       .items_center()
-                      .child(div().w(1).h(11).flex_none().rounded(1).bg(x.done ? t.ansi3 : t.border))
-                      .child(div().flex_1().min_w(0).truncate().text_size(FS_BODY).text_color(t.muted).child(x.title))
-                      .when(Boolean(x.verdict), (el) => el.child(div().text_size(FS_META).text_color(t.dim).child(x.verdict))),
-                  )
-                  .when(Boolean(x.note && x.note !== x.title), (el) =>
-                    el.child(div().pl(6).text_size(FS_META).text_color(t.dim).truncate().child(x.note)),
-                  )
-                  .children((x.children ?? []).map((k) =>
-                    div().pl(6).text_size(FS_META).text_color(kidColor(t, k)).truncate().child(`${kidMark(k)} ${k.text}`),
-                  )),
-              ),
+                      .child(
+                        div()
+                          .flex_none()
+                          .text_size(FS_META)
+                          .text_color(t.dim)
+                          .child(`${i === kids.length - 1 ? "└─" : "├─"} ${kidMark(kid)}`),
+                      )
+                      .child(div().flex_1().min_w(0).truncate().text_size(FS_META).text_color(kidColor(t, kid)).child(kid.text)),
+                  ),
+                ),
             ),
-        ),
+          )
+          // 双链展开：把 sessions/<id>.md 里的任务缩进列在下面。
+          .when(this.logOpen === task.id, (e) =>
+            e.child(
+              v_flex()
+                .w_full()
+                .mt(2)
+                .gap(2)
+                .when(Boolean(this.logMissing), (x) => x.child(div().text_size(FS_META).text_color(t.ansi1).child(this.logMissing)))
+                .when(this.logTasks.length === 0 && !this.logMissing, (x) => x.child(div().text_size(FS_META).text_color(t.dim).child("这份记录里没有任务")))
+                .children(
+                  this.logTasks.map((x) =>
+                    v_flex()
+                      .w_full()
+                      .gap(1)
+                      .child(
+                        h_flex()
+                          .gap(5)
+                          .items_center()
+                          .child(div().w(1).h(11).flex_none().rounded(1).bg(x.done ? t.ansi3 : t.border))
+                          .child(div().flex_1().min_w(0).truncate().text_size(FS_BODY).text_color(t.muted).child(x.title))
+                          .when(Boolean(x.verdict), (el) => el.child(div().text_size(FS_META).text_color(t.dim).child(x.verdict))),
+                      )
+                      .when(Boolean(x.note && x.note !== x.title), (el) =>
+                        el.child(div().pl(6).text_size(FS_META).text_color(t.dim).truncate().child(x.note)),
+                      )
+                      .children((x.children ?? []).map((k) =>
+                        div().pl(6).text_size(FS_META).text_color(kidColor(t, k)).truncate().child(`${kidMark(k)} ${k.text}`),
+                      )),
+                  ),
+                ),
+            ),
+          ),
       );
   }
 
@@ -1347,14 +1350,13 @@ export default class AbsPanel extends View {
     const doneHeader = h_flex()
       .w_full()
       .flex_none()
-      .gap(5)
-      .px(7)
-      .pt(7)
-      .pb(3)
-      .items_center()
-      .child(div().flex_none().text_size(FS_META).text_color(t.muted).child("Done"))
-      .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(String(finished.length)))
-      .child(div().flex_1());
+      .relative()
+      .child(div().absolute().left(10).w(1).bg(t.border).top(0).bottom(0))
+      .child(h_flex().w(20).flex_none())
+      .child(h_flex().flex_1().min_w(0).gap(5).px(7).pt(7).pb(3).items_center()
+        .child(div().flex_none().text_size(FS_META).text_color(t.muted).child("Done"))
+        .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(String(finished.length)))
+        .child(div().flex_1()));
 
     const footer = this.pager("abs-board", page, pages, (to) => { this.boardPage = to; }, this.boardScroll);
 
@@ -1362,9 +1364,15 @@ export default class AbsPanel extends View {
       "Todo",
       `${open.length} open`,
       [
-        ...shownOpen.map((task) => this.taskRow(task, false)),
+        ...shownOpen.map((task, i) => this.taskRow(task, false, {
+          first: i === 0,
+          last: shownDone.length === 0 && i === shownOpen.length - 1,
+        })),
         ...(shownDone.length
-          ? [doneHeader, ...shownDone.map((task) => this.taskRow(task, true))]
+          ? [doneHeader, ...shownDone.map((task, i) => this.taskRow(task, true, {
+              first: false,
+              last: i === shownDone.length - 1,
+            }))]
           : []),
         ...(all.length === 0 ? [this.emptyNote(t, "todo.md 里还没有任务")] : []),
       ],
