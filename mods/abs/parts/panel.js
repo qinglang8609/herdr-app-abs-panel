@@ -1351,7 +1351,7 @@ export default class AbsPanel extends View {
       .w_full()
       .flex_none()
       .relative()
-      .child(div().absolute().left(10).w(1).bg(t.border).top(0).bottom(0))
+      .when(shownOpen.length > 0, (e) => e.child(div().absolute().left(10).w(1).bg(t.border).top(0).bottom(0)))
       .child(h_flex().w(20).flex_none())
       .child(h_flex().flex_1().min_w(0).gap(5).px(7).pt(7).pb(3).items_center()
         .child(div().flex_none().text_size(FS_META).text_color(t.muted).child("Done"))
@@ -1370,7 +1370,7 @@ export default class AbsPanel extends View {
         })),
         ...(shownDone.length
           ? [doneHeader, ...shownDone.map((task, i) => this.taskRow(task, true, {
-              first: false,
+              first: shownOpen.length === 0 && i === 0,
               last: i === shownDone.length - 1,
             }))]
           : []),
