@@ -1219,10 +1219,8 @@ export default class AbsPanel extends View {
     const t = theme();
     const first = Boolean(timeline.first);
     const last = Boolean(timeline.last);
-    // 与日志同款时间线：进行中绿点、完成中空灰环，竖线统一灰色。
-    const node = done
-      ? div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background)
-      : div().size(10).flex_none().rounded(5).bg(TINT.green);
+    // 与日志、会话同款时间线：中空灰环 + 灰色竖线。
+    const node = div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
     // 描述里去掉【结论】和 (完成 ...) 尾巴，那些已经有自己的位置或不要了。
     const cleanNote = (task.note ?? "")
       .replace(/【[^】]*】/g, "")
@@ -1560,7 +1558,6 @@ export default class AbsPanel extends View {
 
     const body = entries.length
       ? entries.map((e, k) => {
-          const i = start + k; // 全列表里的位置：“最新”按它算，翻到第二页就没有最新了
           // 新格式的标题写在方括号里，正文在方括号外；
           // 老格式（`## [时间] [[作者]] 类型 | 正文`）就从正文里截首句当标题。
           let title = e.title || "";
@@ -1577,9 +1574,7 @@ export default class AbsPanel extends View {
           }
           const meta = [e.who, dateShort(e.when), e.kind, ...(e.tags ?? [])].filter(Boolean).join(" · ");
           // 最新那条给个实心金点，历史的是空心环。
-          const node = i === 0
-            ? div().size(10).flex_none().rounded(5).bg(TINT.gold)
-            : div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
+          const node = div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
           // 竖线用绝对定位画在行里：第一行从节点中心起、最后一行到节点中心止，
           // 这样线不会冒出第一个节点和最后一个节点之外。节点圆环填充背景色，把线遮在环内。
           return h_flex().w_full().flex_none().rounded(8).relative()
@@ -1587,7 +1582,7 @@ export default class AbsPanel extends View {
             .hover((el) => el.bg(t.chrome))
             .on_click(() => this.openDetail("entry", e))
             .child(
-              div().absolute().left(10).w(1).bg(t.border)
+              div().absolute().left(9.5).w(1).bg(t.border)
                 .top(k === 0 ? "50%" : 0)
                 .bottom(k === entries.length - 1 ? "50%" : 0),
             )
@@ -1891,8 +1886,7 @@ export default class AbsPanel extends View {
     const arming = this.confirmDelete === s.id;
     const title = s.preview || s.id;
     const tk = this.tokenCache?.[s.file]?.n;
-    const fresh = Date.now() - (Number(s.mtime) || 0);
-    const node = div().size(10).flex_none().rounded(5).bg(fresh < 86_400_000 ? TINT.green : t.dim);
+    const node = div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
     return h_flex()
       .id(`sess-${s.id}`)
       .relative()
