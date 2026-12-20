@@ -1219,8 +1219,10 @@ export default class AbsPanel extends View {
     const t = theme();
     const first = Boolean(timeline.first);
     const last = Boolean(timeline.last);
-    // 与日志同款时间线：进行中绿点、完成灰点，竖线统一灰色。
-    const node = div().size(10).flex_none().rounded(5).bg(done ? t.dim : TINT.green);
+    // 与日志同款时间线：进行中绿点、完成中空灰环，竖线统一灰色。
+    const node = done
+      ? div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background)
+      : div().size(10).flex_none().rounded(5).bg(TINT.green);
     // 描述里去掉【结论】和 (完成 ...) 尾巴，那些已经有自己的位置或不要了。
     const cleanNote = (task.note ?? "")
       .replace(/【[^】]*】/g, "")
