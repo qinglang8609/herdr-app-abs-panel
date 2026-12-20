@@ -49,6 +49,7 @@ export default class Stats extends View {
     this.session = null; // { access, refresh, exp }
     this.points = null; // 所有账号的可用积分总数
     this.pointsAt = 0; // 上次取积分的时间（这个 60 秒才拉一次）
+    this.lastCache = null; // 上次写入/读取的缓存文本，内容没变就不重复写盘
     this.loadCache(cx);
     this.refresh(cx);
     // 取数就是两个小请求（summary + accounts，共约 11KB 压缩后），15 秒一次不心疼。
@@ -68,6 +69,7 @@ export default class Stats extends View {
           this.points = cached.points;
           this.pointsAt = Date.now();
         }
+        this.lastCache = raw.trim();
         cx.notify();
       } catch { /* 缓存坏了就当没有 */ }
     });
@@ -75,11 +77,12 @@ export default class Stats extends View {
 
   // 刷新成功后把展示数据写进缓存，下次启动直接显示。
   async saveCache() {
-    await writeTextFile(
-      `${appHome()}/${CACHE}`,
-      `${JSON.stringify({ data: this.data, points: this.points })}
-`,
-    ).catch(() => null);
+    const text = JSON.stringify({ data: this.data, points: this.points });
+    if (text === this.lastCache) return;
+    const ok = await writeTextFile(`${appHome()}/${CACHE}`, `${text}\n`)
+      .then(() => true)
+      .catch(() => false);
+    if (ok) this.lastCache = text;
   }
 
   // 一次 curl，返回 stdout 文本（失败给 null，并把真实原因留到 lastCurlError）。
@@ -180,9 +183,7 @@ export default class Stats extends View {
       try {
         const raw = await readTextFile(`${appHome()}/${CONFIG}`).catch(() => null);
         if (!raw) {
-          // 读配置偶发失败时保住已有/缓存数据，不把面板清成空白。
-          if (!this.data) this.hidden = true;
-          else this.note = "读取配置失败";
+          this.hidden = true;
           return;
         }
         const cfg = JSON.parse(raw);
