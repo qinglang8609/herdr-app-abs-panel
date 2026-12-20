@@ -641,6 +641,7 @@ export default class AbsPanel extends View {
     this.machine = null;
     this.confirmDelete = null;
     this.hoveredSess = null;
+    this.hoveredRow = null;
     this.logOpen = null;   // 展开的日志 id
     this.logTasks = [];    // 它里面的任务
     this.linkedTasks = []; // 所有双链日志里解析出的任务，平铺在已完成里
@@ -1219,8 +1220,12 @@ export default class AbsPanel extends View {
     const t = theme();
     const first = Boolean(timeline.first);
     const last = Boolean(timeline.last);
-    // 与日志、会话同款时间线：中空灰环 + 灰色竖线。
-    const node = div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
+    const hoverKey = `task:${task.id ?? task.title}:${task.date ?? ""}`;
+    const hov = this.hoveredRow === hoverKey;
+    // 与日志、会话同款时间线：中空灰环 + 灰色竖线；悬停变绿。
+    const node = div().size(10).flex_none().rounded(5)
+      .border_1().border_color(hov ? TINT.green : t.border)
+      .bg(hov ? TINT.green : t.background);
     // 描述里去掉【结论】和 (完成 ...) 尾巴，那些已经有自己的位置或不要了。
     const cleanNote = (task.note ?? "")
       .replace(/【[^】]*】/g, "")
@@ -1229,15 +1234,23 @@ export default class AbsPanel extends View {
       .trim();
     const detail = cleanNote && cleanNote !== task.title ? cleanNote : "";
     const kids = task.children ?? [];
+    const metaColor = hov ? t.foreground : t.muted;
+    const detailColor = hov ? t.muted : t.dim;
     const meta = [
-      ...(task.who ? [div().flex_none().text_size(FS_META).text_color(t.muted).child(task.who)] : []),
-      ...(task.date ? [div().flex_none().text_size(FS_META).text_color(t.muted).child(dateShort(task.date))] : []),
+      ...(task.who ? [div().flex_none().text_size(FS_META).text_color(metaColor).child(task.who)] : []),
+      ...(task.date ? [div().flex_none().text_size(FS_META).text_color(metaColor).child(dateShort(task.date))] : []),
       ...(Boolean(task.state) && !done && !/进行中/.test(task.state)
         ? [div().flex_none().px(6).py(1).rounded(5).bg(alpha(this.stateBadge(t, task.state), 0.16)).text_size(FS_BADGE).text_color(this.stateBadge(t, task.state)).child(task.state)]
         : []),
     ];
     return h_flex().w_full().flex_none().rounded(8).relative()
       .cursor_pointer()
+      .on_hover((h, cx) => {
+        const had = this.hoveredRow === hoverKey;
+        if (h) this.hoveredRow = hoverKey;
+        else if (had) this.hoveredRow = null;
+        if (had !== h) cx.notify();
+      })
       .on_click(() => this.openDetail("task", task))
       .child(div().absolute().left(9.5).w(1).bg(t.border).top(first ? "50%" : 0).bottom(last ? "50%" : 0))
       .child(h_flex().w(20).flex_none().items_center().justify_center().child(node))
@@ -1249,7 +1262,7 @@ export default class AbsPanel extends View {
             .child(task.title))
           // 第二行：详情。
           .when(Boolean(detail), (e) =>
-            e.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(detail)),
+            e.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(detailColor).child(detail)),
           )
           // 第三行：用户 · 时间 · 状态等。
           .when(meta.length > 0, (e) =>
@@ -1576,12 +1589,21 @@ export default class AbsPanel extends View {
             detail = stop > 0 ? head.slice(stop + 1).trim() : "";
           }
           const meta = [e.who, dateShort(e.when), e.kind, ...(e.tags ?? [])].filter(Boolean);
-          // 最新那条给个实心金点，历史的是空心环。
-          const node = div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
+          const hoverKey = `log:${e.id ?? e.when ?? ""}:${start + k}`;
+          const hov = this.hoveredRow === hoverKey;
+          const node = div().size(10).flex_none().rounded(5)
+            .border_1().border_color(hov ? TINT.green : t.border)
+            .bg(hov ? TINT.green : t.background);
           // 竖线用绝对定位画在行里：第一行从节点中心起、最后一行到节点中心止，
           // 这样线不会冒出第一个节点和最后一个节点之外。节点圆环填充背景色，把线遮在环内。
           return h_flex().w_full().flex_none().rounded(8).relative()
             .cursor_pointer()
+            .on_hover((h, cx) => {
+              const had = this.hoveredRow === hoverKey;
+              if (h) this.hoveredRow = hoverKey;
+              else if (had) this.hoveredRow = null;
+              if (had !== h) cx.notify();
+            })
             .on_click(() => this.openDetail("entry", e))
             .child(
               div().absolute().left(9.5).w(1).bg(t.border)
@@ -1597,12 +1619,12 @@ export default class AbsPanel extends View {
                 .child(div().w_full().min_w(0).truncate().text_size(FS_ITEM).font_medium().text_color(t.foreground).child(title))
                 // 第二行：详情摘要，一行省略
                 .when(Boolean(detail), (el) =>
-                  el.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(detail)),
+                  el.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(hov ? t.muted : t.dim).child(detail)),
                 )
                 // 第三行：作者 · 时间 · 类型 · 标签
                 .when(meta.length > 0, (el) =>
                   el.child(h_flex().w_full().min_w(0).gap(6).items_center()
-                    .children(meta.map((x) => div().flex_none().text_size(FS_META).text_color(t.muted).child(x)))
+                    .children(meta.map((x) => div().flex_none().text_size(FS_META).text_color(hov ? t.foreground : t.muted).child(x)))
                     .child(div().flex_1())),
                 ),
             );
@@ -1890,7 +1912,10 @@ export default class AbsPanel extends View {
     const arming = this.confirmDelete === s.id;
     const title = s.preview || s.id;
     const tk = this.tokenCache?.[s.file]?.n;
-    const node = div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
+    const hov = this.hoveredSess === s.id;
+    const node = div().size(10).flex_none().rounded(5)
+      .border_1().border_color(hov ? TINT.green : t.border)
+      .bg(hov ? TINT.green : t.background);
     return h_flex()
       .id(`sess-${s.id}`)
       .relative()
@@ -1914,15 +1939,15 @@ export default class AbsPanel extends View {
           // 第一行：标题。
           .child(div().w_full().min_w(0).truncate().text_size(FS_ITEM).font_medium().text_color(arming ? t.background : t.foreground).child(title))
           // 第二行：详情（会话 id）。
-          .child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(s.id))
+          .child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(hov ? t.muted : t.dim).child(s.id))
           // 第三行：时间 · token 量。
           .child(
             h_flex()
               .w_full()
               .gap(6)
               .items_center()
-              .child(div().flex_none().text_size(FS_META).text_color(t.muted).child(whenText(s.mtime)))
-              .child(div().flex_none().text_size(FS_META).text_color(t.muted).child(tokensText(tk)))
+              .child(div().flex_none().text_size(FS_META).text_color(hov ? t.foreground : t.muted).child(whenText(s.mtime)))
+              .child(div().flex_none().text_size(FS_META).text_color(hov ? t.foreground : t.muted).child(tokensText(tk)))
               .child(div().flex_1()),
           ),
       )
