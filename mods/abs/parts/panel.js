@@ -1357,7 +1357,7 @@ export default class AbsPanel extends View {
     const footer = this.pager("abs-board", page, pages, (to) => { this.boardPage = to; }, this.boardScroll);
 
     return this.card(
-      "Todo",
+      "Todos",
       `${openCount} open`,
       [
         ...shown.map((task, i) => this.taskRow(task, Boolean(task.done), {
@@ -1609,7 +1609,7 @@ export default class AbsPanel extends View {
 
     const footer = this.pager("abs-log", page, pages, (to) => { this.logPage = to; }, this.logScroll);
 
-    return this.card("Log", total, body, fill, footer, 0, this.logScroll);
+    return this.card("Logs", total, body, fill, footer, 0, this.logScroll);
   }
 
   openIn(editor) {
