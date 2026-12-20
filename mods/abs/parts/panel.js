@@ -1244,9 +1244,9 @@ export default class AbsPanel extends View {
       .child(h_flex().w(20).flex_none().items_center().justify_center().child(node))
       .child(
         v_flex().flex_1().min_w(0).gap(2).px(7).py(5)
-          // 第一行：标题。
+          // 第一行：标题，与日志一致都用前景色，不因完成变灰。
           .child(div().w_full().min_w(0).truncate().text_size(FS_ITEM).font_medium()
-            .text_color(done ? t.dim : t.foreground)
+            .text_color(t.foreground)
             .child(task.title))
           // 第二行：详情。
           .when(Boolean(detail), (e) =>
