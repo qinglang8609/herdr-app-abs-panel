@@ -1595,8 +1595,8 @@ export default class AbsPanel extends View {
             )
             .child(
               v_flex().flex_1().min_w(0).gap(2).px(7).py(5)
-                // 第一行：标题，允许换行
-                .child(div().w_full().min_w(0).text_size(FS_ITEM).font_medium().text_color(t.foreground).child(title))
+                // 第一行：标题，超出省略
+                .child(div().w_full().min_w(0).truncate().text_size(FS_ITEM).font_medium().text_color(t.foreground).child(title))
                 // 第二行：详情摘要，一行省略
                 .when(Boolean(detail), (el) =>
                   el.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(detail)),
