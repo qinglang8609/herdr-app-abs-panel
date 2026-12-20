@@ -1245,6 +1245,7 @@ export default class AbsPanel extends View {
     ];
     return h_flex().w_full().flex_none().rounded(8).relative()
       .cursor_pointer()
+      .hover((el) => el.bg(t.chrome))
       .on_hover((h, cx) => {
         const had = this.hoveredRow === hoverKey;
         if (h) this.hoveredRow = hoverKey;
@@ -1574,6 +1575,7 @@ export default class AbsPanel extends View {
           // 这样线不会冒出第一个节点和最后一个节点之外。节点圆环填充背景色，把线遮在环内。
           return h_flex().w_full().flex_none().rounded(8).relative()
             .cursor_pointer()
+            .hover((el) => el.bg(t.chrome))
             .on_hover((h, cx) => {
               const had = this.hoveredRow === hoverKey;
               if (h) this.hoveredRow = hoverKey;
@@ -1900,6 +1902,7 @@ export default class AbsPanel extends View {
       .rounded(8)
       .when(arming, (e) => e.bg(t.ansi1))
       .cursor_pointer()
+      .hover((el) => el.bg(arming ? t.ansi1 : t.chrome))
       .on_hover((h, cx) => {
         const had = this.hoveredSess === s.id;
         if (h) this.hoveredSess = s.id;
