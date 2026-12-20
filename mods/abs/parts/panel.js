@@ -1229,6 +1229,13 @@ export default class AbsPanel extends View {
       .trim();
     const detail = cleanNote && cleanNote !== task.title ? cleanNote : "";
     const kids = task.children ?? [];
+    const meta = [
+      ...(task.who ? [div().flex_none().text_size(FS_META).text_color(t.muted).child(task.who)] : []),
+      ...(task.date ? [div().flex_none().text_size(FS_META).text_color(t.dim).child(dateShort(task.date))] : []),
+      ...(Boolean(task.state) && !done && !/进行中/.test(task.state)
+        ? [div().flex_none().px(6).py(1).rounded(5).bg(alpha(this.stateBadge(t, task.state), 0.16)).text_size(FS_BADGE).text_color(this.stateBadge(t, task.state)).child(task.state)]
+        : []),
+    ];
     return h_flex().w_full().flex_none().relative()
       .cursor_pointer()
       .hover((s) => s.bg(t.chrome))
@@ -1237,20 +1244,17 @@ export default class AbsPanel extends View {
       .child(h_flex().w(20).flex_none().items_center().justify_center().child(node))
       .child(
         v_flex().flex_1().min_w(0).gap(2).px(7).py(5)
-          // 第一行：标题 + 徽章 + 右侧时间。
-          .child(h_flex().w_full().gap(7).items_center()
-            .child(div().flex_1().min_w(0).truncate().text_size(FS_ITEM).font_medium()
-              .text_color(done ? t.dim : t.foreground)
-              .when(done, (e) => e.line_through())
-              .child(task.title))
-            // 「进行中」是常态，不占位；滞留/搁置/讨论中才挂个小徽章。
-            .when(Boolean(task.state) && !done && !/进行中/.test(task.state), (e) =>
-              e.child(div().flex_none().px(6).py(1).rounded(5).bg(alpha(this.stateBadge(t, task.state), 0.16)).text_size(FS_BADGE).text_color(this.stateBadge(t, task.state)).child(task.state)))
-            .when(Boolean(task.date), (el) =>
-              el.child(div().flex_none().text_size(FS_META).text_color(t.dim).child(dateShort(task.date)))))
-          // 第二行：注释。
+          // 第一行：标题。
+          .child(div().w_full().min_w(0).truncate().text_size(FS_ITEM).font_medium()
+            .text_color(done ? t.dim : t.foreground)
+            .child(task.title))
+          // 第二行：详情。
           .when(Boolean(detail), (e) =>
             e.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(detail)),
+          )
+          // 第三行：用户 · 时间 · 状态等。
+          .when(meta.length > 0, (e) =>
+            e.child(h_flex().w_full().gap(6).items_center().children(meta)),
           )
           // 子项：在下面按树形列出来，最后一条用 └─。
           .when(kids.length > 0, (e) =>
@@ -1593,13 +1597,13 @@ export default class AbsPanel extends View {
               v_flex().flex_1().min_w(0).gap(2).px(7).py(5)
                 // 第一行：标题，允许换行
                 .child(div().w_full().min_w(0).text_size(FS_ITEM).font_medium().text_color(t.foreground).child(title))
-                // 第二行：作者 · 时间 · 类型 · 标签
-                .when(Boolean(meta), (el) =>
-                  el.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.muted).child(meta)),
-                )
-                // 第三行：正文摘要，一行省略
+                // 第二行：详情摘要，一行省略
                 .when(Boolean(detail), (el) =>
                   el.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(detail)),
+                )
+                // 第三行：作者 · 时间 · 类型 · 标签
+                .when(Boolean(meta), (el) =>
+                  el.child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.muted).child(meta)),
                 ),
             );
         })
@@ -1908,15 +1912,18 @@ export default class AbsPanel extends View {
       .child(
         v_flex().flex_1().min_w(0).gap(2).px(7).py(5)
           .when(arming || this.hoveredSess === s.id, (e) => e.pr(36))
+          // 第一行：标题。
           .child(div().w_full().min_w(0).truncate().text_size(FS_ITEM).font_medium().text_color(arming ? t.background : t.foreground).child(title))
-          // 第二行：token 在左、时间跟在后面。
+          // 第二行：详情（会话 id）。
+          .child(div().w_full().min_w(0).truncate().text_size(FS_META).text_color(t.dim).child(s.id))
+          // 第三行：时间 · token 量。
           .child(
             h_flex()
               .w_full()
               .gap(6)
               .items_center()
+              .child(div().flex_none().text_size(FS_META).text_color(t.muted).child(whenText(s.mtime)))
               .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(tokensText(tk)))
-              .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(whenText(s.mtime)))
               .child(div().flex_1()),
           ),
       )
