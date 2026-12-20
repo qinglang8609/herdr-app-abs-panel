@@ -19,6 +19,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { appHome, exec, readTextFile, writeTextFile, theme } from "herdr";
 
 const CONFIG = "agent2api.json";
+const CACHE = "agent2api-cache.json";
 const TOP_MODELS = 5; // 堆叠条最多按几个模型分段
 const LEAD_MS = 5 * 60 * 1000; // 提前 5 分钟续期，别卡在边界上
 const FALLBACK_TTL = 7200; // 接口没给 expiresIn 时按 2 小时算
@@ -48,9 +49,37 @@ export default class Stats extends View {
     this.session = null; // { access, refresh, exp }
     this.points = null; // 所有账号的可用积分总数
     this.pointsAt = 0; // 上次取积分的时间（这个 60 秒才拉一次）
+    this.loadCache(cx);
     this.refresh(cx);
     // 取数就是两个小请求（summary + accounts，共约 11KB 压缩后），15 秒一次不心疼。
     cx.timer.every(15000, (cx) => this.refresh(cx));
+  }
+
+  // 启动先用上次成功的数据垫底，别在首次请求完成前留空白。
+  loadCache(cx) {
+    cx.spawn(async (cx) => {
+      const raw = await readTextFile(`${appHome()}/${CACHE}`).catch(() => null);
+      if (!raw) return;
+      try {
+        const cached = JSON.parse(raw);
+        if (!cached?.data || this.data) return;
+        this.data = cached.data;
+        if (typeof cached.points === "number") {
+          this.points = cached.points;
+          this.pointsAt = Date.now();
+        }
+        cx.notify();
+      } catch { /* 缓存坏了就当没有 */ }
+    });
+  }
+
+  // 刷新成功后把展示数据写进缓存，下次启动直接显示。
+  async saveCache() {
+    await writeTextFile(
+      `${appHome()}/${CACHE}`,
+      `${JSON.stringify({ data: this.data, points: this.points })}
+`,
+    ).catch(() => null);
   }
 
   // 一次 curl，返回 stdout 文本（失败给 null，并把真实原因留到 lastCurlError）。
@@ -151,7 +180,9 @@ export default class Stats extends View {
       try {
         const raw = await readTextFile(`${appHome()}/${CONFIG}`).catch(() => null);
         if (!raw) {
-          this.hidden = true;
+          // 读配置偶发失败时保住已有/缓存数据，不把面板清成空白。
+          if (!this.data) this.hidden = true;
+          else this.note = "读取配置失败";
           return;
         }
         const cfg = JSON.parse(raw);
@@ -241,6 +272,7 @@ export default class Stats extends View {
           signed: list.filter((a) => a.checkedInToday === true).length,
         };
         this.note = null;
+        await this.saveCache();
       } catch (e) {
         this.note = String(e?.message || e).slice(0, 48);
       } finally {
