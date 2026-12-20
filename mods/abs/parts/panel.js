@@ -1689,7 +1689,7 @@ export default class AbsPanel extends View {
     this.sessTokens(cx, shown);
 
     const body = shown.length
-      ? shown.map((x) => this.sessRow(x, bg))
+      ? shown.map((x, i) => this.sessRow(x, bg, { first: i === 0, last: i === shown.length - 1 }))
       : [div().px(6).py(8).text_size(FS_BODY).text_color(t.dim).child("这个文件夹没有会话")];
 
     const footer = this.pager("abs-sess", page, pages, (to) => { this.sessPage = to; }, this.sessScroll);
@@ -1883,30 +1883,21 @@ export default class AbsPanel extends View {
     return this.sessions.filter((s) => norm(s.cwd) === here);
   }
 
-  // 和看板/日志的行用同一套尺寸：gap 2 / px 6 / py 5 / rounded 7。
-  sessRow(s, bg) {
+  // 和看板/日志同款时间线：灰竖线连点，当天绿点、更早灰点。
+  sessRow(s, bg, timeline = {}) {
     const t = theme();
+    const first = Boolean(timeline.first);
+    const last = Boolean(timeline.last);
     const arming = this.confirmDelete === s.id;
     const title = s.preview || s.id;
     const tk = this.tokenCache?.[s.file]?.n;
-    // 左边一个节点，颜色看新旧：今天实心绿、三天内蓝环、更早灰环。
     const fresh = Date.now() - (Number(s.mtime) || 0);
-    const node = fresh < 86_400_000
-      ? div().size(10).flex_none().rounded(5).bg(TINT.green)
-      : fresh < 3 * 86_400_000
-        ? div().size(10).flex_none().rounded(5).border_1().border_color(TINT.blue).bg(t.background)
-        : div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
-    return v_flex()
+    const node = div().size(10).flex_none().rounded(5).bg(fresh < 86_400_000 ? TINT.green : t.dim);
+    return h_flex()
       .id(`sess-${s.id}`)
       .relative()
       .w_full()
       .flex_none()
-      .gap(2)
-      .pl(8)
-      // 平时只留正常内边距，不替 × 预留 28px；鼠标落上来时内容整体左移，让出 × 的位置。
-      .pr(8)
-      .when(arming || this.hoveredSess === s.id, (e) => e.pr(36))
-      .py(5)
       .rounded(8)
       .when(arming, (e) => e.bg(t.ansi1))
       .cursor_pointer()
@@ -1918,21 +1909,22 @@ export default class AbsPanel extends View {
         if (had !== h) cx.notify();
       })
       .on_click((_e, cx) => this.sessResume(s, cx))
+      .child(div().absolute().left(9.5).w(1).bg(t.border).top(first ? "50%" : 0).bottom(last ? "50%" : 0))
+      .child(h_flex().w(20).flex_none().items_center().justify_center().child(node))
       .child(
-        h_flex().w_full().gap(7).items_center()
-          .child(node)
-          .child(div().flex_1().min_w(0).truncate().text_size(FS_ITEM).font_medium().text_color(arming ? t.background : t.foreground).child(title)),
-      )
-      // 第二行：token 在左、时间跟在后面，缩进对齐标题
-      .child(
-        h_flex()
-          .w_full()
-          .gap(6)
-          .items_center()
-          .pl(17)
-          .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(tokensText(tk)))
-          .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(whenText(s.mtime)))
-          .child(div().flex_1()),
+        v_flex().flex_1().min_w(0).gap(2).px(7).py(5)
+          .when(arming || this.hoveredSess === s.id, (e) => e.pr(36))
+          .child(div().w_full().min_w(0).truncate().text_size(FS_ITEM).font_medium().text_color(arming ? t.background : t.foreground).child(title))
+          // 第二行：token 在左、时间跟在后面。
+          .child(
+            h_flex()
+              .w_full()
+              .gap(6)
+              .items_center()
+              .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(tokensText(tk)))
+              .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(whenText(s.mtime)))
+              .child(div().flex_1()),
+          ),
       )
       // 删除按钮：平时藏着，鼠标落在这一行时在右侧垂直居中冒出来。无背景、不变色。
       .child(
