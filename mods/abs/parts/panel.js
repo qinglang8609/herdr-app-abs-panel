@@ -1222,10 +1222,10 @@ export default class AbsPanel extends View {
     const last = Boolean(timeline.last);
     const hoverKey = `task:${task.id ?? task.title}:${task.date ?? ""}`;
     const hov = this.hoveredRow === hoverKey;
-    // 与日志、会话同款时间线：中空灰环 + 灰色竖线；悬停变绿。
-    const node = div().size(10).flex_none().rounded(5)
-      .border_1().border_color(hov ? TINT.green : t.border)
-      .bg(hov ? TINT.green : t.background);
+    // 时间线：进行中实心绿点，已完成中空灰环，悬停都变绿；竖线灰色。
+    const node = (!done || hov)
+      ? div().size(10).flex_none().rounded(5).bg(TINT.green)
+      : div().size(10).flex_none().rounded(5).border_1().border_color(t.border).bg(t.background);
     // 描述里去掉【结论】和 (完成 ...) 尾巴，那些已经有自己的位置或不要了。
     const cleanNote = (task.note ?? "")
       .replace(/【[^】]*】/g, "")
@@ -1327,11 +1327,8 @@ export default class AbsPanel extends View {
       );
   }
 
-  // 看板：先列没做完的（按时间倒排），再一组可收起的「已完成」。
-  // 行上只有圆圈、标题、时间；状态看圆圈颜色，说明缩进在标题下面。
-  // 看板：没做完的排前面，做完的在后，中间一条 Done 分隔；分页每页 20 条。
-  // 不分页的话 100 多条已完成全渲染，每 30 秒轮询刷新一次白花力气。
-  // 行上只有圆圈、标题、时间；状态看圆圈颜色，注释缩进在标题下面。
+  // 看板：全部任务按时间倒排的一条统一时间线，不再分进行中/已完成两层。
+  // 分页每页 20 条，避免 100 多条全渲染。
   boardCard(fill = 1) {
     const t = theme();
     const doing = this.todo.doing ?? [];
@@ -1348,46 +1345,25 @@ export default class AbsPanel extends View {
     }
     const byDate = [...unique.values()]
       .sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? "")));
-    const open = byDate.filter((x) => !x.done);
-    const finished = byDate.filter((x) => x.done);
-    const all = [...open, ...finished];
+    const all = byDate;
+    const openCount = all.filter((x) => !x.done).length;
 
     const PER = 20;
     const pages = Math.max(1, Math.ceil(all.length / PER));
     const page = Math.min(Math.max(0, this.boardPage ?? 0), pages - 1);
     this.boardPage = page;   // 条数变少后把越界的页码收回来，否则下次翻页跳错
     const shown = all.slice(page * PER, page * PER + PER);
-    const shownOpen = shown.filter((x) => !x.done);
-    const shownDone = shown.filter((x) => x.done);
-
-    // 「Done N」只是个分隔标签，不折叠；N 是全部已完成数。
-    const doneHeader = h_flex()
-      .w_full()
-      .flex_none()
-      .relative()
-      .when(shownOpen.length > 0, (e) => e.child(div().absolute().left(9.5).w(1).bg(t.border).top(0).bottom(0)))
-      .child(h_flex().w(20).flex_none())
-      .child(h_flex().flex_1().min_w(0).gap(5).px(7).pt(7).pb(3).items_center()
-        .child(div().flex_none().text_size(FS_META).text_color(t.muted).child("Done"))
-        .child(div().flex_none().text_size(FS_META).text_color(t.dim).child(String(finished.length)))
-        .child(div().flex_1()));
 
     const footer = this.pager("abs-board", page, pages, (to) => { this.boardPage = to; }, this.boardScroll);
 
     return this.card(
       "Todo",
-      `${open.length} open`,
+      `${openCount} open`,
       [
-        ...shownOpen.map((task, i) => this.taskRow(task, false, {
+        ...shown.map((task, i) => this.taskRow(task, Boolean(task.done), {
           first: i === 0,
-          last: shownDone.length === 0 && i === shownOpen.length - 1,
+          last: i === shown.length - 1,
         })),
-        ...(shownDone.length
-          ? [doneHeader, ...shownDone.map((task, i) => this.taskRow(task, true, {
-              first: shownOpen.length === 0 && i === 0,
-              last: i === shownDone.length - 1,
-            }))]
-          : []),
         ...(all.length === 0 ? [this.emptyNote(t, "todo.md 里还没有任务")] : []),
       ],
       fill,
