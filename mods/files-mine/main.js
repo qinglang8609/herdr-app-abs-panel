@@ -4,17 +4,17 @@ import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { FOR_EXT, FOR_NAME, FOR_DIR, FILE, FOLDER, FOLDER_OPEN } from "./icons-map.js";
 import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props, openOverlay, closeOverlay, notify, nextCommand, setShared } from "herdr";
 
-// 用 VS Code / Zed / 系统文件窗口打开一个目录。远程机器要查 ssh 别名（空间的
+// 用 VS Code / Zed / Winc / 系统文件窗口打开一个目录。远程机器要查 ssh 别名（空间的
 // machine 是显示名，用户改过大小写就可能和 ssh Host 对不上）。和 abs/parts/lib.js
 // 同一份逻辑，mod 之间不跨目录 import，各自带。
 function openInEditor(app, dir, on) {
   if (!dir) return;
   const platform = window()?.platform;
   const list = platform === "macos"
-    ? [["vscode", "VS Code", "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"], ["zed", "Zed", "/Applications/Zed.app/Contents/MacOS/cli"], ["files", "文件窗口", "open"]]
+    ? [["vscode", "VS Code", "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"], ["zed", "Zed", "/Applications/Zed.app/Contents/MacOS/cli"], ["winc", "Winc", "/Applications/winc.app/Contents/MacOS/winc"], ["files", "文件窗口", "open"]]
     : platform === "windows"
-      ? [["vscode", "VS Code", "code"], ["zed", "Zed", "zed"], ["files", "文件窗口", "explorer.exe"]]
-      : [["vscode", "VS Code", "code"], ["zed", "Zed", "zed"], ["files", "文件窗口", "xdg-open"]];
+      ? [["vscode", "VS Code", "code"], ["zed", "Zed", "zed"], ["winc", "Winc", "winc"], ["files", "文件窗口", "explorer.exe"]]
+      : [["vscode", "VS Code", "code"], ["zed", "Zed", "zed"], ["winc", "Winc", "winc"], ["files", "文件窗口", "xdg-open"]];
   const e = list.find((x) => x[0] === app) ?? list[0];
   if (app !== "files") setShared("studio.editor", e[0]);
   const fail = (err) => notify({ title: `打不开 ${e[1]}${on ? `（${on}）` : ""}`, body: String(err && (err.stderr || err.message || err)).split("\n")[0] || "没装？", level: "error" });
@@ -26,7 +26,7 @@ function openInEditor(app, dir, on) {
   const k = String(on).toLowerCase().replace(/'/g, "");
   const host = `$(awk -v k='${k}' 'tolower($1)=="host"{for(i=2;i<=NF;i++) if(tolower($i)==k){print $i; exit}}' "$HOME/.ssh/config" 2>/dev/null)`;
   const pick = `host=${host}; [ -n "$host" ] || { echo "${on} 在 ~/.ssh/config 里没有对应的 Host" >&2; exit 1; }; `;
-  const script = e[0] === "zed"
+  const script = e[0] === "zed" || e[0] === "winc"
     ? `${pick}exec "${e[2]}" "ssh://$host${dir}"`
     : `${pick}exec "${e[2]}" --remote "ssh-remote+$host" '${dir}'`;
   // exec 对非零退出码是 resolve 不是 reject（只有起不来才 reject），code 要自己看。
@@ -321,6 +321,7 @@ class Browser extends View {
       ...(!path ? [
         base("在 VS Code 中打开", "editor", { app: "vscode", path: full }),
         base("在 Zed 中打开", "editor", { app: "zed", path: full }),
+        base("在 Winc 中打开", "editor", { app: "winc", path: full }),
         base("在文件窗口中打开", "editor", { app: "files", path: full }),
       ] : []),
       ...(path ? [

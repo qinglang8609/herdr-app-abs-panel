@@ -151,7 +151,7 @@ export async function checkout(cwd, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "local" : "worktree";
 }
 
-// Open a folder in VS Code / Zed / the system file window. Remote spaces go
+// Open a folder in VS Code / Zed / Winc / the system file window. Remote spaces go
 // through ssh (the Host name comes from ~/.ssh/config, case-insensitive).
 export async function openFolder(choice, dir, on) {
   if (!dir) return;
@@ -160,17 +160,20 @@ export async function openFolder(choice, dir, on) {
     ? [
       ["vscode", "VS Code", "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"],
       ["zed", "Zed", "/Applications/Zed.app/Contents/MacOS/cli"],
+      ["winc", "Winc", "/Applications/winc.app/Contents/MacOS/winc"],
       ["files", "文件窗口", "open"],
     ]
     : platform === "windows"
       ? [
         ["vscode", "VS Code", "code"],
         ["zed", "Zed", "zed"],
+        ["winc", "Winc", "winc"],
         ["files", "文件窗口", "explorer.exe"],
       ]
       : [
         ["vscode", "VS Code", "code"],
         ["zed", "Zed", "zed"],
+        ["winc", "Winc", "winc"],
         ["files", "文件窗口", "xdg-open"],
       ];
   const e = list.find((x) => x[0] === choice) ?? list[0];
@@ -189,7 +192,7 @@ export async function openFolder(choice, dir, on) {
   // 两边都转小写比；查不到就停下说清楚，不拿机器名去冒充主机名。
   const k = String(on ?? "").toLowerCase().replace(/'/g, "");
   const pick = `host=$(awk -v k='${k}' 'tolower($1)=="host"{for(i=2;i<=NF;i++) if(tolower($i)==k){print $i; exit}}' "$HOME/.ssh/config" 2>/dev/null); [ -n "$host" ] || { echo "${on} 在 ~/.ssh/config 里没有对应的 Host" >&2; exit 1; }; `;
-  const script = e[0] === "zed"
+  const script = e[0] === "zed" || e[0] === "winc"
     ? `${pick}exec "${bin}" "ssh://$host${dir}"`
     : `${pick}exec "${bin}" --remote "ssh-remote+$host" '${dir}'`;
   if (!on) {

@@ -55,6 +55,7 @@ function items(p, git) {
         ["Rename", "space.rename", { id: tg.id }],
         ["VS Code", "open.editor", { app: "vscode", dir, on: sp?.machine }],
         ["Zed", "open.editor", { app: "zed", dir, on: sp?.machine }],
+        ["Winc", "open.editor", { app: "winc", dir, on: sp?.machine }],
         ...(!sp?.machine && dir ? [["文件窗口", "open.finder", { dir }]] : []),
         ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
         ...(git === "worktree" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
