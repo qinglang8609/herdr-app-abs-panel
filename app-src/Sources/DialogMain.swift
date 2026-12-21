@@ -49,6 +49,10 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         startTimers()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        saveDialogFrame()
+    }
+
     private func setupMenu() {
         let mainMenu = NSMenu()
         let appItem = NSMenuItem()
@@ -103,16 +107,51 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         parentTimer = timer
     }
 
+    private func clampFrame(_ rect: NSRect, to visible: NSRect) -> NSRect {
+        var frame = rect
+        frame.size.width = min(frame.size.width, visible.width)
+        frame.size.height = min(frame.size.height, visible.height)
+        frame.origin.x = max(visible.minX, min(frame.origin.x, visible.maxX - frame.size.width))
+        frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - frame.size.height))
+        return frame
+    }
+
+    private func savedDialogOrigin() -> NSPoint? {
+        guard let saved = defaults?.string(forKey: "dialogOrigin") ?? UserDefaults.standard.string(forKey: "dialogOrigin") else { return nil }
+        let point = NSPointFromString(saved)
+        return point.x.isFinite && point.y.isFinite ? point : nil
+    }
+
+    private func saveDialogFrame() {
+        guard let panel = panel else { return }
+        let origin = NSStringFromPoint(panel.frame.origin)
+        let size = NSStringFromSize(panel.frame.size)
+        UserDefaults.standard.set(origin, forKey: "dialogOrigin")
+        UserDefaults.standard.set(size, forKey: "dialogSize")
+        UserDefaults.standard.synchronize()
+        defaults?.set(origin, forKey: "dialogOrigin")
+        defaults?.set(size, forKey: "dialogSize")
+        defaults?.synchronize()
+    }
+
     private func setupPanel() {
         let size = restoredDialogSize()
         let anchorPoint = NSPoint(x: anchorX, y: anchorY)
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(anchorPoint) })
+        let anchorScreen = NSScreen.screens.first(where: { $0.frame.contains(anchorPoint) })
             ?? NSScreen.screens.first(where: { $0.frame.intersects(NSRect(x: anchorX - 1, y: anchorY - 1, width: 2, height: 2)) })
             ?? NSScreen.main
         var target = NSRect(x: anchorX - size.width, y: anchorY, width: size.width, height: size.height)
-        if let visible = screen?.visibleFrame {
-            target.origin.x = max(visible.minX, min(target.origin.x, visible.maxX - target.width))
-            target.origin.y = max(visible.minY, min(target.origin.y, visible.maxY - target.height))
+        if let visible = anchorScreen?.visibleFrame {
+            target = clampFrame(target, to: visible)
+        }
+        // 拖动/缩放过的窗口位置优先于气泡锚点，下次打开始终保持上次的 frame。
+        if let origin = savedDialogOrigin() {
+            let candidate = NSRect(origin: origin, size: size)
+            let savedScreen = NSScreen.screens.first(where: { $0.frame.contains(origin) })
+                ?? NSScreen.screens.first(where: { $0.frame.intersects(candidate) })
+            if let visible = savedScreen?.visibleFrame {
+                target = clampFrame(candidate, to: visible)
+            }
         }
         panel = DialogPanel(contentRect: target, styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
@@ -155,10 +194,6 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
         size.width = max(minDialogSize.width, size.width)
         size.height = max(minDialogSize.height, size.height)
-        if let visible = NSScreen.main?.visibleFrame {
-            size.width = min(size.width, visible.width)
-            size.height = min(size.height, visible.height)
-        }
         return size
     }
 
@@ -316,13 +351,13 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             }
             panel.setFrameOrigin(frame.origin)
         }
-        defaults?.set(NSStringFromSize(panel.frame.size), forKey: "dialogSize")
+        saveDialogFrame()
     }
 
     private func closeAndQuit() {
         guard !closing else { return }
         closing = true
-        defaults?.set(NSStringFromSize(panel.frame.size), forKey: "dialogSize")
+        saveDialogFrame()
         web?.evaluateJavaScript("if (window.setExpanded) window.setExpanded(false);", completionHandler: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
             NSApp.terminate(nil)
@@ -414,7 +449,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let dy = (body["dy"] as? NSNumber)?.doubleValue ?? 0
             applyDrag(dx: CGFloat(dx), dy: CGFloat(dy))
         case "dragEnd":
-            break
+            saveDialogFrame()
         case "resize":
             let corner = body["corner"] as? String ?? ""
             let dx = (body["dx"] as? NSNumber)?.doubleValue ?? 0
