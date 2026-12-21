@@ -561,7 +561,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         })
     }
 
-    private func donePopupLayout(text: String) -> (frame: NSRect, tailX: CGFloat) {
+    private func donePopupLayout(text: String) -> (frame: NSRect, tailX: CGFloat, popSide: String) {
         let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
         let width = min(max(textWidth + 24, 48), 300)
@@ -585,7 +585,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         var y = pet.maxY - 6
         y = min(y, visible.maxY - size.height - 4)
         let tailX = pet.midX - x
-        return (NSRect(x: x, y: y, width: size.width, height: size.height), tailX)
+        return (NSRect(x: x, y: y, width: size.width, height: size.height), tailX, preferLeft ? "left" : "right")
     }
 
     private func repositionDonePopup() {
@@ -593,6 +593,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
               let popupView = popupView else { return }
         let layout = donePopupLayout(text: popupView.text)
         popupView.tailX = layout.tailX
+        popupView.popSide = layout.popSide
         popupPanel.setFrame(layout.frame, display: true)
     }
 
@@ -603,6 +604,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         popupPanel.alphaValue = 1
         popupView.text = text
         popupView.tailX = layout.tailX
+        popupView.popSide = layout.popSide
         popupPanel.setFrame(layout.frame, display: true)
         popupView.needsDisplay = true
         popupPanel.orderFrontRegardless()

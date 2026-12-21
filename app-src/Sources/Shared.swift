@@ -244,13 +244,44 @@ final class BubbleView: NSView {
     var tailX: CGFloat = 30 {
         didSet { needsDisplay = true }
     }
+    var popSide: String = "left" {
+        didSet { needsDisplay = true }
+    }
 
     override var isFlipped: Bool { true }
+
+    private func roundedPath(_ rect: NSRect, tl: CGFloat, tr: CGFloat, br: CGFloat, bl: CGFloat) -> NSBezierPath {
+        let p = NSBezierPath()
+        let k: CGFloat = 0.5522847498
+        let (minX, minY, maxX, maxY) = (rect.minX, rect.minY, rect.maxX, rect.maxY)
+        p.move(to: NSPoint(x: minX + tl, y: minY))
+        p.line(to: NSPoint(x: maxX - tr, y: minY))
+        p.curve(to: NSPoint(x: maxX, y: minY + tr),
+                controlPoint1: NSPoint(x: maxX - tr + tr * k, y: minY),
+                controlPoint2: NSPoint(x: maxX, y: minY + tr - tr * k))
+        p.line(to: NSPoint(x: maxX, y: maxY - br))
+        p.curve(to: NSPoint(x: maxX - br, y: maxY),
+                controlPoint1: NSPoint(x: maxX, y: maxY - br + br * k),
+                controlPoint2: NSPoint(x: maxX - br + br * k, y: maxY))
+        p.line(to: NSPoint(x: minX + bl, y: maxY))
+        p.curve(to: NSPoint(x: minX, y: maxY - bl),
+                controlPoint1: NSPoint(x: minX + bl - bl * k, y: maxY),
+                controlPoint2: NSPoint(x: minX, y: maxY - bl + bl * k))
+        p.line(to: NSPoint(x: minX, y: minY + tl))
+        p.curve(to: NSPoint(x: minX + tl, y: minY),
+                controlPoint1: NSPoint(x: minX, y: minY + tl - tl * k),
+                controlPoint2: NSPoint(x: minX + tl - tl * k, y: minY))
+        p.close()
+        return p
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let bubbleRect = NSRect(x: 0.5, y: 0.5, width: max(1, bounds.width - 1), height: 26)
         let fill = NSColor(calibratedRed: 47 / 255.0, green: 52 / 255.0, blue: 61 / 255.0, alpha: 1)
-        let path = NSBezierPath(roundedRect: bubbleRect, xRadius: 13, yRadius: 13)
+        let small: CGFloat = 4
+        let path = popSide == "left"
+            ? roundedPath(bubbleRect, tl: 13, tr: 13, br: small, bl: 13)
+            : roundedPath(bubbleRect, tl: 13, tr: 13, br: 13, bl: small)
         fill.setFill()
         path.fill()
 
