@@ -577,7 +577,9 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         let fitsLeft = roomLeft >= size.width
         let fitsRight = roomRight >= size.width
         let preferLeft = fitsLeft && (!fitsRight || roomLeft > roomRight)
-        var x = preferLeft ? pet.midX - size.width : pet.midX
+        // 尾巴中心夹在距边 12px 处，气泡多伸出 12px 让尾巴正对桌宠中心。
+        let tailInset: CGFloat = 12
+        var x = preferLeft ? pet.midX - size.width + tailInset : pet.midX - tailInset
         x = max(visible.minX + 4, min(x, visible.maxX - size.width - 4))
         var y = pet.maxY + 2
         y = min(y, visible.maxY - size.height - 4)
