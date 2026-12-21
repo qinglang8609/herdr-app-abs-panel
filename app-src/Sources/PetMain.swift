@@ -581,7 +581,8 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         let tailInset: CGFloat = 12
         var x = preferLeft ? pet.midX - size.width + tailInset : pet.midX - tailInset
         x = max(visible.minX + 4, min(x, visible.maxX - size.width - 4))
-        var y = pet.maxY + 2
+        // 桌宠图像在 128 窗口内居中差 4px、图内透明边约 1.4px，气泡下移让三角尖端贴住头顶。
+        var y = pet.maxY - 6
         y = min(y, visible.maxY - size.height - 4)
         let tailX = pet.midX - x
         return (NSRect(x: x, y: y, width: size.width, height: size.height), tailX)
