@@ -241,23 +241,34 @@ final class BubbleView: NSView {
     var text: String = "" {
         didSet { needsDisplay = true }
     }
+    var tailSide: String = "left" {
+        didSet { needsDisplay = true }
+    }
 
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let bubbleRect = NSRect(x: 0.5, y: 0.5, width: bounds.width - 1, height: 26)
         let fill = NSColor(calibratedRed: 47 / 255.0, green: 52 / 255.0, blue: 61 / 255.0, alpha: 1)
-        let path = NSBezierPath(roundedRect: bubbleRect, xRadius: 13, yRadius: 13)
+        let tail: CGFloat = 8
+        let bubbleRect: NSRect
+        let tailPath = NSBezierPath()
+        if tailSide == "right" {
+            bubbleRect = NSRect(x: 0.5, y: 4, width: max(1, bounds.width - tail - 1), height: 26)
+            tailPath.move(to: NSPoint(x: bubbleRect.maxX, y: 11))
+            tailPath.line(to: NSPoint(x: bubbleRect.maxX, y: 23))
+            tailPath.line(to: NSPoint(x: bounds.width, y: 17))
+        } else {
+            bubbleRect = NSRect(x: tail - 0.5, y: 4, width: max(1, bounds.width - tail - 1), height: 26)
+            tailPath.move(to: NSPoint(x: bubbleRect.minX, y: 11))
+            tailPath.line(to: NSPoint(x: bubbleRect.minX, y: 23))
+            tailPath.line(to: NSPoint(x: 0, y: 17))
+        }
+        tailPath.close()
         fill.setFill()
-        path.fill()
+        tailPath.fill()
 
-        let tail = NSBezierPath()
-        tail.move(to: NSPoint(x: 24, y: 26))
-        tail.line(to: NSPoint(x: 36, y: 26))
-        tail.line(to: NSPoint(x: 30, y: 33))
-        tail.close()
-        fill.setFill()
-        tail.fill()
+        let path = NSBezierPath(roundedRect: bubbleRect, xRadius: 13, yRadius: 13)
+        path.fill()
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
@@ -274,4 +285,3 @@ final class BubbleView: NSView {
                                 attributes: attrs, context: nil)
     }
 }
-
