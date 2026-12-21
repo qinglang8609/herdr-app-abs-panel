@@ -73,6 +73,22 @@ final class Backend {
         return value
     }
 
+    func loadFloatingResetAt() -> Double {
+        let appHome: URL
+        if let custom = ProcessInfo.processInfo.environment["HERDR_APP_HOME"], !custom.isEmpty {
+            appHome = URL(fileURLWithPath: custom)
+        } else {
+            appHome = home.appendingPathComponent(".config/herdr-app")
+        }
+        let shared = appHome.appendingPathComponent("shared.json")
+        guard let data = try? Data(contentsOf: shared),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = object["herdrfloat.resetAt"] as? NSNumber else {
+            return 0
+        }
+        return value.doubleValue
+    }
+
     private struct RemoteCacheEntry {
         let sig: String
         let session: PiSessionDTO

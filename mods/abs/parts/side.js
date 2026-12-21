@@ -64,7 +64,11 @@ export class SideTop {
             .on_click(() => {
               const next = !floatVisible;
               setShared("herdrfloat.visible", next);
-              if (next) launchFloating();
+              if (next) {
+                // 每次点「显示」重置到当前屏幕右下角，避免桌宠留在已断开的外接屏。
+                setShared("herdrfloat.resetAt", Date.now());
+                launchFloating();
+              }
             })
             .child(svg(icon(floatVisible ? "float-pill" : "float-pill-off")).size(16)),
         ),

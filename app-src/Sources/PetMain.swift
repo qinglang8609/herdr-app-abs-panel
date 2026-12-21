@@ -112,12 +112,15 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
     private var dialogOpen = false
 
     private let petSize = NSSize(width: 128, height: 128)
+    private var handledResetAt: Double = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard backend.loadFloatingVisible() else {
             NSApp.terminate(nil)
             return
         }
+        handledResetAt = max(UserDefaults.standard.double(forKey: "herdrfloatResetAt"),
+                             defaults?.double(forKey: "herdrfloatResetAt") ?? 0)
         setupMenu()
         setupPanel()
         observeHerdrQuit()
@@ -167,7 +170,11 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupPanel() {
-        let origin = restoredOrigin(fallback: defaultPetOrigin())
+        let resetAt = backend.loadFloatingResetAt()
+        let shouldReset = resetAt > 0 && resetAt > handledResetAt
+        let origin = shouldReset
+            ? bottomRightPetOrigin(on: currentScreen())
+            : restoredOrigin(fallback: defaultPetOrigin())
         panel = PetPanel(contentRect: NSRect(origin: origin, size: petSize),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .floating
@@ -203,6 +210,10 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
             self.applyPetState(working: self.petWorking, blocked: self.petBlocked, force: true)
         }
         panel.contentView = petView
+        if shouldReset {
+            markResetHandled(resetAt)
+            savePetOrigin()
+        }
         panel.orderFrontRegardless()
 
         let popupSize = NSSize(width: 200, height: 34)
@@ -219,9 +230,37 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         popupPanel.contentView = popupView
     }
 
+    private func currentScreen() -> NSScreen? {
+        let point = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
+    private func bottomRightPetOrigin(on screen: NSScreen?) -> NSPoint {
+        let frame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        return NSPoint(x: frame.maxX - petSize.width - 12, y: frame.minY + 12)
+    }
+
     private func defaultPetOrigin() -> NSPoint {
-        let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return NSPoint(x: frame.maxX - petSize.width - 12, y: frame.maxY - petSize.height - 12)
+        bottomRightPetOrigin(on: currentScreen())
+    }
+
+    private func markResetHandled(_ value: Double) {
+        handledResetAt = value
+        UserDefaults.standard.set(value, forKey: "herdrfloatResetAt")
+        UserDefaults.standard.synchronize()
+        defaults?.set(value, forKey: "herdrfloatResetAt")
+        defaults?.synchronize()
+    }
+
+    private func applyPendingReset() {
+        let token = backend.loadFloatingResetAt()
+        guard token > 0, token > handledResetAt, let panel = panel else { return }
+        panel.setFrameOrigin(bottomRightPetOrigin(on: currentScreen()))
+        markResetHandled(token)
+        savePetOrigin()
+        if floatingVisible && !dialogOpen { panel.orderFrontRegardless() }
     }
 
     private func restoredOrigin(fallback: NSPoint) -> NSPoint {
@@ -270,6 +309,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 self.stateBusy = false
                 self.lastState = snapshot
+                self.applyPendingReset()
                 self.applyFloatingVisibility(visible)
                 if snapshot.error?.hasPrefix("读不到 Herdr 窗口") == true {
                     self.herdrFailureCount += 1
