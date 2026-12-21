@@ -279,9 +279,7 @@ final class BubbleView: NSView {
         let bubbleRect = NSRect(x: 0.5, y: 0.5, width: max(1, bounds.width - 1), height: 26)
         let fill = NSColor(calibratedRed: 47 / 255.0, green: 52 / 255.0, blue: 61 / 255.0, alpha: 1)
         let small: CGFloat = 4
-        let path = popSide == "left"
-            ? roundedPath(bubbleRect, tl: 13, tr: small, br: small, bl: 13)
-            : roundedPath(bubbleRect, tl: small, tr: 13, br: 13, bl: small)
+        let path = roundedPath(bubbleRect, tl: small, tr: small, br: small, bl: small)
         fill.setFill()
         path.fill()
 
