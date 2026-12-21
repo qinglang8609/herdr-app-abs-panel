@@ -571,7 +571,13 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
             ?? panel.screen
             ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        var x = pet.midX - size.width / 2
+        // 以桌宠中心为起点检测左右可用空间，气泡向空间更大的一侧展开。
+        let roomLeft = pet.midX - (visible.minX + 4)
+        let roomRight = (visible.maxX - 4) - pet.midX
+        let fitsLeft = roomLeft >= size.width
+        let fitsRight = roomRight >= size.width
+        let preferLeft = fitsLeft && (!fitsRight || roomLeft > roomRight)
+        var x = preferLeft ? pet.midX - size.width : pet.midX
         x = max(visible.minX + 4, min(x, visible.maxX - size.width - 4))
         var y = pet.maxY + 2
         y = min(y, visible.maxY - size.height - 4)
