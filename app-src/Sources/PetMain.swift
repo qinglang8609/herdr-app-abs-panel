@@ -561,35 +561,29 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         })
     }
 
-    private func donePopupLayout(text: String) -> (frame: NSRect, tailSide: String) {
+    private func donePopupLayout(text: String) -> (frame: NSRect, tailX: CGFloat) {
         let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-        let bodyWidth = min(max(textWidth + 24, 48), 300)
-        let tail: CGFloat = 8
-        let size = NSSize(width: bodyWidth + tail, height: 34)
+        let width = min(max(textWidth + 24, 48), 300)
+        let size = NSSize(width: width, height: 34)
         let pet = panel.frame
         let screen = NSScreen.screens.first(where: { $0.frame.intersects(pet) })
             ?? panel.screen
             ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let gap: CGFloat = 4
-        let roomRight = visible.maxX - pet.maxX
-        let roomLeft = pet.minX - visible.minX
-        let fitsRight = roomRight >= size.width + gap
-        let fitsLeft = roomLeft >= size.width + gap
-        let side = fitsRight ? "right" : (fitsLeft ? "left" : (roomLeft > roomRight ? "left" : "right"))
-        var x = side == "right" ? pet.maxX + gap : pet.minX - gap - size.width
+        var x = pet.midX - size.width / 2
         x = max(visible.minX + 4, min(x, visible.maxX - size.width - 4))
-        var y = pet.midY - size.height / 2
-        y = max(visible.minY + 4, min(y, visible.maxY - size.height - 4))
-        return (NSRect(x: x, y: y, width: size.width, height: size.height), side == "right" ? "left" : "right")
+        var y = pet.maxY + 2
+        y = min(y, visible.maxY - size.height - 4)
+        let tailX = pet.midX - x
+        return (NSRect(x: x, y: y, width: size.width, height: size.height), tailX)
     }
 
     private func repositionDonePopup() {
         guard let popupPanel = popupPanel, popupPanel.isVisible,
-              let popupView = popupView, panel != nil else { return }
+              let popupView = popupView else { return }
         let layout = donePopupLayout(text: popupView.text)
-        if popupView.tailSide != layout.tailSide { popupView.tailSide = layout.tailSide }
+        popupView.tailX = layout.tailX
         popupPanel.setFrame(layout.frame, display: true)
     }
 
@@ -599,7 +593,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         popupHideWorkItem?.cancel()
         popupPanel.alphaValue = 1
         popupView.text = text
-        popupView.tailSide = layout.tailSide
+        popupView.tailX = layout.tailX
         popupPanel.setFrame(layout.frame, display: true)
         popupView.needsDisplay = true
         popupPanel.orderFrontRegardless()
