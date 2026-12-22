@@ -192,11 +192,16 @@ export async function openFolder(choice, dir, on) {
   // 两边都转小写比；查不到就停下说清楚，不拿机器名去冒充主机名。
   const k = String(on ?? "").toLowerCase().replace(/'/g, "");
   const pick = `host=$(awk -v k='${k}' 'tolower($1)=="host"{for(i=2;i<=NF;i++) if(tolower($i)==k){print $i; exit}}' "$HOME/.ssh/config" 2>/dev/null); [ -n "$host" ] || { echo "${on} 在 ~/.ssh/config 里没有对应的 Host" >&2; exit 1; }; `;
-  const script = e[0] === "zed" || e[0] === "winc"
-    ? `${pick}exec "${bin}" "ssh://$host${dir}"`
-    : `${pick}exec "${bin}" --remote "ssh-remote+$host" '${dir}'`;
+  // 从应用包启动的 winc 会接管终端不退出，exec 30 秒超时一到就连窗口一起被杀；
+  // 交给 open 启动，exec 立刻返回。
+  const macWinc = platform === "macos" && e[0] === "winc";
+  const script = macWinc
+    ? `${pick}open -na "/Applications/winc.app" --args "ssh://$host${dir}"`
+    : e[0] === "zed" || e[0] === "winc"
+      ? `${pick}exec "${bin}" "ssh://$host${dir}"`
+      : `${pick}exec "${bin}" --remote "ssh-remote+$host" '${dir}'`;
   if (!on) {
-    exec(bin, [dir]).catch(fail);
+    (macWinc ? exec("open", ["-na", "/Applications/winc.app", "--args", dir]) : exec(bin, [dir])).catch(fail);
     return;
   }
   // exec 对非零退出码是 resolve 不是 reject（只有起不来才 reject），code 要自己看。

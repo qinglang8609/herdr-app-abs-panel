@@ -19,16 +19,21 @@ function openInEditor(app, dir, on) {
   if (app !== "files") setShared("studio.editor", e[0]);
   const fail = (err) => notify({ title: `打不开 ${e[1]}${on ? `（${on}）` : ""}`, body: String(err && (err.stderr || err.message || err)).split("\n")[0] || "没装？", level: "error" });
   if (e[0] === "files") { exec(e[2], [dir], on ? { on } : undefined).catch(fail); return; }
-  if (!on) { exec(e[2], [dir]).catch(fail); return; }
+  // 从应用包启动的 winc 会接管终端不退出，exec 30 秒超时一到就连窗口一起被杀；
+  // 交给 open 启动，exec 立刻返回。
+  const macWinc = platform === "macos" && e[0] === "winc";
+  if (!on) { (macWinc ? exec("open", ["-na", "/Applications/winc.app", "--args", dir]) : exec(e[2], [dir])).catch(fail); return; }
   // 查 ssh Host 的 awk：herdr 里的机器名和 ~/.ssh/config 的 Host 常常只差大小写
   // （herdr 里叫 macos，config 里写 MACOS），两边都转小写比。查不到就停下说清楚，
   // 不拿机器名去冒充主机名 —— 那样 VS Code 只会回「无法解析主机名」。
   const k = String(on).toLowerCase().replace(/'/g, "");
   const host = `$(awk -v k='${k}' 'tolower($1)=="host"{for(i=2;i<=NF;i++) if(tolower($i)==k){print $i; exit}}' "$HOME/.ssh/config" 2>/dev/null)`;
   const pick = `host=${host}; [ -n "$host" ] || { echo "${on} 在 ~/.ssh/config 里没有对应的 Host" >&2; exit 1; }; `;
-  const script = e[0] === "zed" || e[0] === "winc"
-    ? `${pick}exec "${e[2]}" "ssh://$host${dir}"`
-    : `${pick}exec "${e[2]}" --remote "ssh-remote+$host" '${dir}'`;
+  const script = macWinc
+    ? `${pick}open -na "/Applications/winc.app" --args "ssh://$host${dir}"`
+    : e[0] === "zed" || e[0] === "winc"
+      ? `${pick}exec "${e[2]}" "ssh://$host${dir}"`
+      : `${pick}exec "${e[2]}" --remote "ssh-remote+$host" '${dir}'`;
   // exec 对非零退出码是 resolve 不是 reject（只有起不来才 reject），code 要自己看。
   exec("sh", ["-c", script]).then((r) => { if (r.code !== 0) fail(r); }).catch(fail);
 }
