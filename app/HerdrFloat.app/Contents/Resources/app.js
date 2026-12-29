@@ -137,9 +137,19 @@
           i += 1;
         }
         if (i < lines.length) i += 1;
+        const codeText = codeLines.join('\n');
+        const wrap = el('div', 'code-wrap');
         const pre = el('pre', 'code-block');
-        pre.appendChild(el('code', '', codeLines.join('\n')));
-        container.appendChild(pre);
+        pre.appendChild(el('code', '', codeText));
+        const copyBtn = el('button', 'code-copy', '复制');
+        copyBtn.type = 'button';
+        copyBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          copyText(codeText, copyBtn);
+        });
+        wrap.appendChild(pre);
+        wrap.appendChild(copyBtn);
+        container.appendChild(wrap);
         continue;
       }
 
@@ -280,6 +290,7 @@
   const todoListEl = document.getElementById('todo-list');
   const minimapEl = document.getElementById('minimap');
   const minimapPopover = document.getElementById('minimap-popover');
+  const newMsgBtn = document.getElementById('new-msg-btn');
 
   let state = null;
   let chat = null;
@@ -304,8 +315,10 @@
   let renderedSpaceId = null;
   let seenEntryKeys = new Set();
   let seenPartKeys = new Set();
-  let enterCtx = null;
+  let enterAnimate = false;
+  let renderedItems = [];
   let suppressEnterOnce = false;
+  let suppressNewMsgOnce = false;
   let olderMessages = [];
   let olderSpaceId = null;
   let moreEarlier = null;
@@ -1009,6 +1022,20 @@
     return value.length > limit ? value.slice(0, limit) + '…' : value;
   }
 
+  function copyText(text, btn) {
+    if (!text) return;
+    post({ type: 'copy', text });
+    if (!btn) return;
+    if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+    btn.textContent = '已复制';
+    btn.classList.add('copied');
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => {
+      btn.textContent = btn.dataset.label;
+      btn.classList.remove('copied');
+    }, 1200);
+  }
+
   const ICONS = {
     sparkle: '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M6 1.2 7.3 4.7 10.8 6 7.3 7.3 6 10.8 4.7 7.3 1.2 6 4.7 4.7Z" fill="currentColor"/></svg>',
     run: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.2" width="9" height="7.6" rx="1.6"/><path d="M3.6 4.7 5.4 6 3.6 7.3M6.4 7.3h2"/></svg>',
@@ -1160,13 +1187,12 @@
     return `${Math.floor(m / 60)}h ${m % 60}m`;
   }
 
-  // 新条目淡入：把 key 记进本轮集合，上次没有过的才加 .enter。
+  // 新条目淡入：上次渲染没有过的 key 才加 .enter（seen 集合按工作区重置，只增不减）。
   function markEnter(node, key, isPart) {
-    if (!enterCtx || !key) return node;
-    const cur = isPart ? enterCtx.curParts : enterCtx.curEntries;
-    const seen = isPart ? enterCtx.seenParts : enterCtx.seenEntries;
-    cur.add(key);
-    if (enterCtx.animate && !seen.has(key)) node.classList.add('enter');
+    if (!key) return node;
+    const seen = isPart ? seenPartKeys : seenEntryKeys;
+    if (enterAnimate && !seen.has(key)) node.classList.add('enter');
+    seen.add(key);
     return node;
   }
 
@@ -1175,6 +1201,13 @@
     const bubble = el('div', 'bubble');
     appendMarkdown(bubble, text);
     row.appendChild(bubble);
+    const copy = el('button', 'msg-copy', '复制');
+    copy.type = 'button';
+    copy.addEventListener('click', (event) => {
+      event.stopPropagation();
+      copyText(text, copy);
+    });
+    row.appendChild(copy);
     return row;
   }
 
@@ -1262,6 +1295,7 @@
     const oldest = olderMessages[0] || liveMessages[0];
     if (!oldest || !oldest.id) return;
     earlierLoading = true;
+    suppressNewMsgOnce = true;
     lastChatRenderKey = '';
     renderChat();
     post({ type: 'loadEarlier', beforeId: oldest.id });
@@ -1291,26 +1325,36 @@
     const liveMessages = space && space.terminal && currentChat ? currentChat.messages : [];
     const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages;
     const working = Boolean(space && space.status === 'working');
-    messagesEl.textContent = '';
 
+    // 组装渲染项：每项带稳定 key 与签名，签名没变的复用旧节点（增量更新，不整块重建）。
+    const items = [];
+    const pushEmpty = (text) => {
+      items.push({ key: 'empty', sig: text, build: () => el('div', 'empty-state', text) });
+    };
     if (!space) {
-      messagesEl.appendChild(el('div', 'empty-state', (state && state.error) || '点下方「工作区」选择工作区'));
+      pushEmpty((state && state.error) || '点下方「工作区」选择工作区');
     } else if (!space.terminal) {
-      messagesEl.appendChild(el('div', 'empty-state', '这个工作区没有运行中的 AI'));
+      pushEmpty('这个工作区没有运行中的 AI');
     } else if (!currentChat) {
-      messagesEl.appendChild(el('div', 'empty-state', '正在加载对话…'));
+      pushEmpty('正在加载对话…');
     } else if (currentChat.error && !messages.length) {
-      messagesEl.appendChild(el('div', 'empty-state', currentChat.error));
+      pushEmpty(currentChat.error);
     } else if (!messages.length && !pendingList.length && !questionnaires.length && !working) {
-      messagesEl.appendChild(el('div', 'empty-state', '这个工作区还没有 pi 对话'));
+      pushEmpty('这个工作区还没有 pi 对话');
     } else {
       const canLoadEarlier = moreEarlier === null ? Boolean(currentChat && currentChat.hasEarlier) : moreEarlier;
       if (canLoadEarlier) {
-        const btn = el('button', 'load-earlier' + (earlierLoading ? ' loading' : ''), earlierLoading ? '加载中…' : '加载更早的消息');
-        btn.type = 'button';
-        btn.disabled = earlierLoading;
-        btn.addEventListener('click', () => requestOlderMessages());
-        messagesEl.appendChild(btn);
+        items.push({
+          key: 'earlier',
+          sig: earlierLoading ? 'loading' : 'ready',
+          build: () => {
+            const btn = el('button', 'load-earlier' + (earlierLoading ? ' loading' : ''), earlierLoading ? '加载中…' : '加载更早的消息');
+            btn.type = 'button';
+            btn.disabled = earlierLoading;
+            btn.addEventListener('click', () => requestOlderMessages());
+            return btn;
+          },
+        });
       }
       const lastIndex = messages.length - 1;
       const lastMessage = messages[lastIndex];
@@ -1360,61 +1404,116 @@
         entry.running = working && entry === tailEntry;
       }
       const hasRunningGroup = entries.some((entry) => entry.type === 'activity' && entry.running);
-      // 新出现的条目淡入上浮；整页首帧或加载更早的消息不播动画，避免整屏闪。
-      const animateNew = !suppressEnterOnce && seenEntryKeys.size > 0;
-      suppressEnterOnce = false;
-      const currentKeys = new Set();
-      const currentPartKeys = new Set();
-      enterCtx = { animate: animateNew, seenEntries: seenEntryKeys, seenParts: seenPartKeys, curEntries: currentKeys, curParts: currentPartKeys };
-      const appendEntry = (node, key) => {
-        markEnter(node, key, false);
-        messagesEl.appendChild(node);
-      };
+
       for (const entry of entries) {
         if (entry.type === 'user') {
-          const row = el('div', 'msg user');
-          const bubble = el('div', 'bubble');
-          appendMarkdown(bubble, stripHcTag(entry.message.text));
-          row.appendChild(bubble);
-          appendEntry(row, entry.key);
+          items.push({
+            key: entry.key,
+            sig: entry.message.text,
+            build: () => {
+              const row = el('div', 'msg user');
+              const bubble = el('div', 'bubble');
+              appendMarkdown(bubble, stripHcTag(entry.message.text));
+              row.appendChild(bubble);
+              return markEnter(row, entry.key, false);
+            },
+          });
           continue;
         }
         if (entry.type === 'prose') {
-          appendEntry(proseRowEl(entry.text), entry.key);
+          items.push({
+            key: entry.key,
+            sig: entry.text,
+            build: () => markEnter(proseRowEl(entry.text), entry.key, false),
+          });
           continue;
         }
         if (entry.type === 'note') {
-          appendEntry(noteRowEl(entry), entry.key);
+          items.push({
+            key: entry.key,
+            sig: `${entry.kind}:${entry.text}`,
+            build: () => markEnter(noteRowEl(entry), entry.key, false),
+          });
           continue;
         }
-        const lastPart = entry.parts[entry.parts.length - 1];
-        const pendingTools = entry.parts.some((part) => part.type === 'tool' && part.call.state === 'pending');
+        const parts = entry.parts || [];
+        const lastPart = parts[parts.length - 1];
+        const pendingTools = parts.some((part) => part.type === 'tool' && part.call.state === 'pending');
         const liveThink = entry.running && (!lastPart || lastPart.type !== 'thinking') && !pendingTools;
-        appendEntry(processGroupEl(entry, entry.running, liveThink), entry.key);
+        const partsSig = parts.map((part) => part.type === 'thinking'
+          ? 'k:' + part.key
+          : 't:' + (part.call.id || part.call.name) + ':' + part.call.state + ':' + (part.call.output || '').length).join('|');
+        items.push({
+          key: entry.key,
+          sig: `${entry.running ? 1 : 0}:${liveThink ? 1 : 0}:${entry.startTs || 0}:${entry.endTs || 0}:${partsSig}`,
+          build: () => markEnter(processGroupEl(entry, entry.running, liveThink), entry.key, false),
+        });
       }
-      seenEntryKeys = currentKeys;
-      seenPartKeys = currentPartKeys;
-      enterCtx = null;
       for (const pending of pendingList) {
-        const row = el('div', 'msg user pending');
-        const bubble = el('div', 'bubble', pending.text);
-        bubble.appendChild(el('div', 'pending-tag', pending.state === 'sending' ? '发送中…' : '待发送'));
-        row.appendChild(bubble);
-        messagesEl.appendChild(markEnter(row, `pending:${pending.id}`, false));
+        items.push({
+          key: `pending:${pending.id}`,
+          sig: `${pending.state}:${pending.text}`,
+          build: () => {
+            const row = el('div', 'msg user pending');
+            const bubble = el('div', 'bubble', pending.text);
+            bubble.appendChild(el('div', 'pending-tag', pending.state === 'sending' ? '发送中…' : '待发送'));
+            row.appendChild(bubble);
+            return markEnter(row, `pending:${pending.id}`, false);
+          },
+        });
       }
       if (working && !hasRunningGroup && (!lastMessage || lastMessage.role === 'user' || entries.every((entry) => entry.type !== 'activity'))) {
-        messagesEl.appendChild(processGroupEl({ key: 'live-turn', parts: [], startTs: lastUserTs || Date.now(), endTs: 0 }, true, true));
+        items.push({
+          key: 'live-turn',
+          sig: 'live',
+          build: () => markEnter(processGroupEl({ key: 'live-turn', parts: [], startTs: lastUserTs || Date.now(), endTs: 0 }, true, true), 'live-turn', false),
+        });
       }
       for (const questionnaire of questionnaires) {
-        messagesEl.appendChild(renderQuestionnaire(questionnaire));
+        const draft = qDrafts.get(questionnaire.toolCallId);
+        items.push({
+          key: `q:${questionnaire.toolCallId}`,
+          sig: `${JSON.stringify(questionnaire)}|${(draft && draft.status) || ''}`,
+          build: () => renderQuestionnaire(questionnaire),
+        });
       }
     }
 
+    // 增量 reconcile：复用相同 key+签名的前缀节点，删掉后面旧节点，再追加新节点。
+    enterAnimate = !suppressEnterOnce && seenEntryKeys.size > 0;
+    suppressEnterOnce = false;
+    let reused = 0;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const prev = renderedItems[i];
+      if (prev && prev.key === item.key && prev.sig === item.sig && prev.node.parentNode === messagesEl) {
+        reused = i + 1;
+        continue;
+      }
+      break;
+    }
+    for (let i = renderedItems.length - 1; i >= reused; i -= 1) {
+      const old = renderedItems[i];
+      if (old.node.parentNode === messagesEl) messagesEl.removeChild(old.node);
+    }
+    const nextItems = renderedItems.slice(0, reused);
+    for (let i = reused; i < items.length; i += 1) {
+      const item = items[i];
+      const node = item.build();
+      messagesEl.appendChild(node);
+      nextItems.push({ key: item.key, sig: item.sig, node });
+    }
+    renderedItems = nextItems;
+    enterAnimate = false;
+
     if (nearBottom || pendingScroll) {
       messagesEl.scrollTop = messagesEl.scrollHeight;
+      if (newMsgBtn) newMsgBtn.hidden = true;
     } else {
       messagesEl.scrollTop = previousScrollTop;
+      if (newMsgBtn && !suppressNewMsgOnce) newMsgBtn.hidden = false;
     }
+    suppressNewMsgOnce = false;
     pendingScroll = false;
     renderMeta();
     requestAnimationFrame(updateMinimap);
@@ -1610,13 +1709,42 @@
     closePopover();
   });
 
-  messagesEl.addEventListener('pointerdown', () => { pointerDown = true; });
+  let smoothTarget = null;
+  let smoothFrame = 0;
+  const stepSmoothScroll = () => {
+    if (smoothTarget === null) { smoothFrame = 0; return; }
+    const current = messagesEl.scrollTop;
+    const diff = smoothTarget - current;
+    if (Math.abs(diff) < 0.5) {
+      messagesEl.scrollTop = smoothTarget;
+      smoothTarget = null;
+      smoothFrame = 0;
+      return;
+    }
+    messagesEl.scrollTop = current + diff * 0.28;
+    smoothFrame = requestAnimationFrame(stepSmoothScroll);
+  };
+  // 鼠标滚轮（按行滚动）做缓动；触控板原生已是平滑像素滚动，不拦截。
+  messagesEl.addEventListener('wheel', (event) => {
+    if (event.ctrlKey || event.deltaMode !== 1) return;
+    event.preventDefault();
+    const maxTop = Math.max(0, messagesEl.scrollHeight - messagesEl.clientHeight);
+    const base = smoothTarget === null ? messagesEl.scrollTop : smoothTarget;
+    smoothTarget = Math.max(0, Math.min(maxTop, base + event.deltaY * 48));
+    if (!smoothFrame) smoothFrame = requestAnimationFrame(stepSmoothScroll);
+  }, { passive: false });
+
+  messagesEl.addEventListener('pointerdown', () => { pointerDown = true; smoothTarget = null; });
   let minimapFrame = 0;
   const scheduleMinimapActive = () => {
     if (minimapFrame) return;
     minimapFrame = requestAnimationFrame(() => {
       minimapFrame = 0;
       updateMinimapActive();
+      // 回到最底：收起“有新消息”提示。
+      if (newMsgBtn && messagesEl.scrollTop + messagesEl.clientHeight >= messagesEl.scrollHeight - 30) {
+        newMsgBtn.hidden = true;
+      }
       // 滚到顶自动加载更早的历史。
       if (messagesEl.scrollTop <= 24 && messagesEl.scrollHeight > messagesEl.clientHeight + 24) requestOlderMessages();
     });
@@ -1624,6 +1752,12 @@
   messagesEl.addEventListener('scroll', scheduleMinimapActive, { passive: true });
   if (window.ResizeObserver) {
     new ResizeObserver(() => updateMinimap()).observe(messagesEl);
+  }
+  if (newMsgBtn) {
+    newMsgBtn.addEventListener('click', () => {
+      newMsgBtn.hidden = true;
+      messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: 'smooth' });
+    });
   }
   const releasePointer = () => {
     if (!pointerDown) return;
@@ -1694,6 +1828,7 @@
     olderMessages = incoming.concat(olderMessages);
     moreEarlier = Boolean(payload.hasEarlier);
     suppressEnterOnce = true;
+    suppressNewMsgOnce = true;
     lastChatRenderKey = '';
     renderChat();
     // 上面插入新内容后把视口锚在原处，不跳。

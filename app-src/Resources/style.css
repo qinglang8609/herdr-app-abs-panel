@@ -28,9 +28,13 @@
   /* 字体 */
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
-  --text-body: 12.6px;
+  --text-title: 13px;
+  --text-body: 12.5px;
+  --text-ui: 12px;
   --text-row: 11.5px;
+  --text-small: 11px;
   --text-meta: 10.5px;
+  --text-tiny: 10px;
   --row-indent: 18px;
   color-scheme: dark;
 }
@@ -137,7 +141,7 @@ body.expanded.closing .card {
 }
 
 .chat-name {
-  font-size: 13px;
+  font-size: var(--text-title);
   font-weight: 600;
   color: var(--bright);
   overflow: hidden;
@@ -212,6 +216,97 @@ body.expanded.closing .card {
 
 .todo-count:empty {
   display: none;
+}
+
+/* ── 新消息提示 / 复制按钮 ────────────────── */
+
+.new-msg-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 8;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.new-msg-btn:hover {
+  filter: brightness(1.1);
+}
+
+.code-wrap {
+  position: relative;
+  margin: 5px 0;
+}
+
+.bubble .code-wrap pre.code-block {
+  margin: 0;
+  padding-right: 42px;
+}
+
+.code-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--radius-tiny);
+  background: var(--hover-strong);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-tiny);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.code-wrap:hover .code-copy,
+.code-copy:focus-visible,
+.code-copy.copied {
+  opacity: 1;
+}
+
+.code-copy:hover,
+.code-copy.copied {
+  color: var(--bright);
+}
+
+.msg.assistant {
+  position: relative;
+}
+
+.msg-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--radius-tiny);
+  background: var(--bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-tiny);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.msg.assistant:hover .msg-copy,
+.msg-copy:focus-visible,
+.msg-copy.copied {
+  opacity: 1;
+}
+
+.msg-copy:hover,
+.msg-copy.copied {
+  color: var(--bright);
 }
 
 /* ── 消息区 ───────────────────────────────── */
@@ -300,7 +395,7 @@ body.expanded.closing .card {
   background: var(--chrome);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
   color: var(--fg);
-  font-size: 11px;
+  font-size: var(--text-small);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -377,7 +472,7 @@ body.expanded.closing .card {
 
 .pending-tag {
   margin-top: 3px;
-  font-size: 9.5px;
+  font-size: var(--text-tiny);
   color: var(--muted);
   text-align: right;
   letter-spacing: 0.02em;
@@ -414,7 +509,7 @@ body.expanded.closing .card {
   border-radius: var(--radius-tiny);
   background: var(--code-bg);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-small);
 }
 
 .bubble pre.code-block {
@@ -459,10 +554,10 @@ body.expanded.closing .card {
 
 .bubble h1 { font-size: 15px; }
 .bubble h2 { font-size: 14px; }
-.bubble h3 { font-size: 13.2px; }
+.bubble h3 { font-size: var(--text-title); }
 .bubble h4,
 .bubble h5,
-.bubble h6 { font-size: 12.6px; }
+.bubble h6 { font-size: var(--text-body); }
 
 .bubble ul,
 .bubble ol {
@@ -517,7 +612,7 @@ body.expanded.closing .card {
   margin: 6px 0;
   border-collapse: collapse;
   overflow-x: auto;
-  font-size: 11px;
+  font-size: var(--text-small);
   line-height: 1.45;
 }
 
@@ -562,7 +657,7 @@ body.expanded.closing .card {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-small);
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
@@ -613,7 +708,7 @@ body.expanded.closing .card {
 .process-caret {
   flex: none;
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--text-ui);
   line-height: 1;
   transition: transform 0.15s ease;
 }
@@ -679,7 +774,7 @@ body.expanded.closing .card {
   flex: none;
   margin-left: auto;
   color: var(--dim);
-  font-size: 12px;
+  font-size: var(--text-ui);
   line-height: 1;
   opacity: 0;
   transition: transform 0.15s ease, opacity 0.15s ease;
@@ -820,7 +915,7 @@ body.expanded.closing .card {
 .tool-state-tag {
   flex: none;
   color: var(--blocked);
-  font-size: 9.5px;
+  font-size: var(--text-tiny);
 }
 
 .tool-row-desc {
@@ -832,7 +927,7 @@ body.expanded.closing .card {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-tiny);
   line-height: 1.45;
   color: var(--dim);
 }
@@ -888,7 +983,7 @@ body.expanded.closing .card {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--dim);
-  font-size: 10px;
+  font-size: var(--text-tiny);
 }
 
 .note-body {
@@ -910,7 +1005,7 @@ body.expanded.closing .card {
 .detail-title {
   margin-bottom: 3px;
   color: var(--dim);
-  font-size: 9.5px;
+  font-size: var(--text-tiny);
   letter-spacing: 0.04em;
 }
 
@@ -923,7 +1018,7 @@ body.expanded.closing .card {
   background: var(--code-bg);
   color: var(--fg);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-tiny);
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
@@ -959,7 +1054,7 @@ body.expanded.closing .card {
 }
 
 .q-titleline {
-  font-size: 12px;
+  font-size: var(--text-ui);
   line-height: 1.45;
   color: var(--bright);
 }
@@ -971,7 +1066,7 @@ body.expanded.closing .card {
   border-radius: var(--radius-tiny);
   background: rgba(229, 192, 123, 0.15);
   color: var(--working);
-  font-size: 10px;
+  font-size: var(--text-tiny);
   vertical-align: 1px;
 }
 
@@ -1091,7 +1186,7 @@ body.expanded.closing .card {
   background: var(--accent);
   color: #fff;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-small);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1109,7 +1204,7 @@ body.expanded.closing .card {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-small);
   cursor: pointer;
 }
 
@@ -1212,7 +1307,7 @@ body.expanded.closing .card {
   border-radius: var(--radius-panel);
   background: transparent;
   color: var(--fg);
-  font-size: 12.5px;
+  font-size: var(--text-body);
   line-height: 1.55;
   outline: none;
   user-select: text;
@@ -1250,7 +1345,7 @@ body.expanded.closing .card {
   border-radius: var(--radius-btn);
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-small);
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
@@ -1294,14 +1389,15 @@ body.expanded.closing .card {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  height: 24px;
   max-width: 170px;
-  padding: 3px 8px;
+  padding: 0 7px;
   border: 0;
   border-radius: var(--radius-btn);
-  background: var(--hover);
+  background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: var(--text-meta);
+  font-size: var(--text-small);
   line-height: 1.4;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
@@ -1315,7 +1411,7 @@ body.expanded.closing .card {
 
 .meta-btn:hover:not(:disabled),
 .meta-btn[aria-expanded="true"] {
-  background: var(--hover-strong);
+  background: var(--hover);
   color: var(--fg);
 }
 
@@ -1513,7 +1609,7 @@ body.expanded.closing .card {
   height: 28px;
   margin: 1px 0;
   padding: 0 7px;
-  font-size: 12px;
+  font-size: var(--text-ui);
 }
 
 .meta-option {
@@ -1545,14 +1641,14 @@ body.expanded.closing .card {
 
 .meta-option-mark {
   flex: none;
-  font-size: 10px;
+  font-size: var(--text-tiny);
   color: var(--done);
 }
 
 .meta-empty {
   padding: 6px 8px;
   color: var(--dim);
-  font-size: 11px;
+  font-size: var(--text-small);
 }
 
 .agent-dots {

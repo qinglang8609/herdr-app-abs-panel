@@ -146,6 +146,28 @@ struct StateSnapshot {
     let error: String?
 }
 
+struct PiEntryLite {
+    var id: String = ""
+    var parentId: String?
+    var type: String = ""
+    var ts: Int = 0
+    var role: String = ""
+    var blocks: [ChatBlockDTO] = []
+    var text: String = ""
+    var toolCallId: String?
+    var toolName: String?
+    var isError: Bool = false
+    var output: String = ""
+    var summary: String = ""
+    var firstKeptEntryId: String?
+    var model: String?
+    var provider: String?
+    var thinkingLevel: String?
+    var customText: String = ""
+    var display: Bool = true
+    var calls: [QuestionnaireDTO] = []
+}
+
 enum Logic {
     static func encodeJSON<T: Encodable>(_ value: T) -> String {
         let encoder = JSONEncoder()
@@ -379,70 +401,167 @@ enum Logic {
             .joined(separator: "\n")
     }
 
-    static func parsePiSession(_ data: Data, limit: Int = 80, before: String? = nil) -> PiSessionDTO {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let isoPlain = ISO8601DateFormatter()
-        func stamp(_ entry: [String: Any]) -> Int {
-            let raw = entry["timestamp"] as? String ?? ""
-            let date = iso.date(from: raw) ?? isoPlain.date(from: raw)
-            return Int((date?.timeIntervalSince1970 ?? 0) * 1000)
+    private static let isoFull: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoPlain = ISO8601DateFormatter()
+
+    static func entryStamp(_ obj: [String: Any]) -> Int {
+        let raw = obj["timestamp"] as? String ?? ""
+        let date = isoFull.date(from: raw) ?? isoPlain.date(from: raw)
+        return Int((date?.timeIntervalSince1970 ?? 0) * 1000)
+    }
+
+    // 把一行会话 JSON 压成轻量条目（大文本当场截断），供增量解析复用。
+    static func parsePiEntry(_ obj: [String: Any]) -> PiEntryLite? {
+        let type = obj["type"] as? String ?? ""
+        if type == "session" { return nil }
+        var e = PiEntryLite()
+        e.type = type
+        e.id = obj["id"] as? String ?? ""
+        e.parentId = obj["parentId"] as? String
+        e.ts = entryStamp(obj)
+        switch type {
+        case "model_change":
+            e.model = obj["modelId"] as? String
+            e.provider = obj["provider"] as? String
+        case "thinking_level_change":
+            e.thinkingLevel = obj["thinkingLevel"] as? String
+        case "compaction", "branch_summary":
+            e.summary = clip(obj["summary"] as? String ?? "", 4000)
+            e.firstKeptEntryId = obj["firstKeptEntryId"] as? String
+        case "custom_message":
+            e.customText = clip(contentText(obj["content"]), 2000)
+            e.display = (obj["display"] as? Bool) ?? true
+        case "message":
+            guard let message = obj["message"] as? [String: Any] else { return e }
+            let role = message["role"] as? String ?? ""
+            e.role = role
+            if role == "toolResult" {
+                e.toolCallId = message["toolCallId"] as? String
+                e.toolName = message["toolName"] as? String
+                e.isError = (message["isError"] as? Bool) ?? false
+                e.output = clip(contentText(message["content"]), 2500)
+            } else if role == "user" || role == "assistant" {
+                var texts: [String] = []
+                var blocks: [ChatBlockDTO] = []
+                if let content = message["content"] as? String {
+                    if !content.isEmpty {
+                        texts.append(content)
+                        blocks.append(ChatBlockDTO(type: "text", text: content, tool: nil))
+                    }
+                } else if let parts = message["content"] as? [[String: Any]] {
+                    for part in parts {
+                        let partType = part["type"] as? String ?? ""
+                        if partType == "text", let text = part["text"] as? String,
+                           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            texts.append(text)
+                            blocks.append(ChatBlockDTO(type: "text", text: text, tool: nil))
+                        } else if role == "assistant" && partType == "thinking" {
+                            let think = ((part["thinking"] as? String) ?? (part["text"] as? String) ?? "")
+                                .trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !think.isEmpty {
+                                blocks.append(ChatBlockDTO(type: "thinking", text: clip(think, 3500), tool: nil))
+                            }
+                        } else if role == "assistant" && partType == "toolCall",
+                                  let name = part["name"] as? String, !name.isEmpty {
+                            let toolCallId = part["id"] as? String ?? ""
+                            let arguments = part["arguments"] as? [String: Any]
+                            let tool = ToolCallDTO(id: toolCallId, name: name,
+                                                   summary: toolSummary(arguments),
+                                                   state: "pending",
+                                                   detail: toolDetail(arguments),
+                                                   output: "")
+                            blocks.append(ChatBlockDTO(type: "tool", text: nil, tool: tool))
+                            if name == "ask_user_question",
+                               let toolCallId = part["id"] as? String,
+                               let arguments = arguments,
+                               let rawQuestions = arguments["questions"] as? [[String: Any]] {
+                                let questions: [QuestionDTO] = rawQuestions.map { raw in
+                                    let options: [QuestionOptionDTO] = (raw["options"] as? [[String: Any]] ?? []).map { option in
+                                        QuestionOptionDTO(label: option["label"] as? String ?? "",
+                                                          description: option["description"] as? String ?? "",
+                                                          preview: option["preview"] as? String)
+                                    }
+                                    return QuestionDTO(header: raw["header"] as? String ?? "",
+                                                       question: raw["question"] as? String ?? "",
+                                                       multiSelect: raw["multiSelect"] as? Bool ?? false,
+                                                       options: options)
+                                }
+                                e.calls.append(QuestionnaireDTO(toolCallId: toolCallId, questions: questions))
+                            }
+                        }
+                    }
+                }
+                e.text = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                e.blocks = blocks
+            }
+        default:
+            break
         }
-        var entries: [[String: Any]] = []
+        return e
+    }
+
+    static func parsePiEntries(_ data: Data) -> [PiEntryLite] {
+        var out: [PiEntryLite] = []
         let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
         for rawLine in lines {
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(rawLine)) as? [String: Any] else { continue }
-            if (obj["type"] as? String) == "session" { continue }
-            entries.append(obj)
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(rawLine)) as? [String: Any],
+                  let entry = parsePiEntry(obj) else { continue }
+            out.append(entry)
         }
+        return out
+    }
+
+    static func parsePiSession(_ data: Data, limit: Int = 80, before: String? = nil) -> PiSessionDTO {
+        buildSession(entries: parsePiEntries(data), limit: limit, before: before)
+    }
+
+    static func buildSession(entries: [PiEntryLite], limit: Int = 80, before: String? = nil) -> PiSessionDTO {
         // 与 TUI 一致：从最后一条沿 parentId 走回根，只取当前活动分支（/tree 留下的旧分支不显示）。
-        var byId: [String: [String: Any]] = [:]
-        for entry in entries {
-            if let id = entry["id"] as? String { byId[id] = entry }
-        }
-        var path = entries
-        if let last = entries.last, let lastId = last["id"] as? String, byId[lastId] != nil {
-            var chain: [[String: Any]] = []
-            var current: [String: Any]? = byId[lastId]
-            while let node = current {
+        var byId: [String: Int] = [:]
+        for (index, entry) in entries.enumerated() where !entry.id.isEmpty { byId[entry.id] = index }
+        var path: [PiEntryLite] = entries
+        if let last = entries.last, !last.id.isEmpty, let start = byId[last.id] {
+            var chain: [PiEntryLite] = []
+            var current: Int? = start
+            while let idx = current {
+                let node = entries[idx]
                 chain.append(node)
-                if let parentId = node["parentId"] as? String, let parent = byId[parentId] {
+                if let parentId = node.parentId, let parent = byId[parentId] {
                     current = parent
                 } else {
                     current = nil
                 }
             }
-            // 旧版本无 parentId 的线性文件：保留原顺序。
             if chain.count > 1 || entries.count == 1 { path = chain.reversed() }
         }
         // 压缩：最新的 compaction 取代它之前被摘要的条目，摘要排在最前，与 TUI 渲染一致。
         var visible = path
-        var compactionEntry: [String: Any]?
-        for entry in path where (entry["type"] as? String) == "compaction" { compactionEntry = entry }
+        var compactionEntry: PiEntryLite?
+        for entry in path where entry.type == "compaction" { compactionEntry = entry }
         if let compaction = compactionEntry,
-           let idx = path.firstIndex(where: { ($0["id"] as? String) == (compaction["id"] as? String) }) {
-            let firstKept = compaction["firstKeptEntryId"] as? String
-            var kept: [[String: Any]] = []
+           let idx = path.firstIndex(where: { $0.id == compaction.id }) {
+            let firstKept = compaction.firstKeptEntryId
+            var kept: [PiEntryLite] = []
             var foundFirst = false
             for i in 0..<idx {
                 let entry = path[i]
-                if let firstKept = firstKept, (entry["id"] as? String) == firstKept { foundFirst = true }
-                let isSystem = (entry["type"] as? String) == "message"
-                    && ((entry["message"] as? [String: Any])?["role"] as? String) == "system"
+                if let fk = firstKept, entry.id == fk { foundFirst = true }
+                let isSystem = entry.type == "message" && entry.role == "system"
                 if foundFirst && !isSystem { kept.append(entry) }
             }
             visible = [compaction] + kept + Array(path[(idx + 1)...])
         }
         var results: [String: (state: String, output: String)] = [:]
         var answered = Set<String>()
-        for entry in visible {
-            guard (entry["type"] as? String) == "message",
-                  let message = entry["message"] as? [String: Any],
-                  (message["role"] as? String) == "toolResult",
-                  let toolCallId = message["toolCallId"] as? String else { continue }
-            let state = ((message["isError"] as? Bool) ?? false) ? "error" : "done"
-            results[toolCallId] = (state, clip(contentText(message["content"]), 2500))
-            if (message["toolName"] as? String) == "ask_user_question" { answered.insert(toolCallId) }
+        for entry in visible where entry.type == "message" && entry.role == "toolResult" {
+            if let id = entry.toolCallId {
+                results[id] = (entry.isError ? "error" : "done", entry.output)
+                if entry.toolName == "ask_user_question" { answered.insert(id) }
+            }
         }
         var messages: [ChatMessageDTO] = []
         var calls: [QuestionnaireDTO] = []
@@ -450,98 +569,55 @@ enum Logic {
         var currentProvider: String?
         var currentThinking: String?
         for entry in visible {
-            let ts = stamp(entry)
-            let type = entry["type"] as? String ?? ""
-            let entryId = entry["id"] as? String ?? ""
-            if type == "model_change" {
-                if let model = entry["modelId"] as? String, !model.isEmpty { currentModel = model }
-                if let provider = entry["provider"] as? String, !provider.isEmpty { currentProvider = provider }
+            let ts = entry.ts
+            let entryId = entry.id
+            if entry.type == "model_change" {
+                if let model = entry.model, !model.isEmpty { currentModel = model }
+                if let provider = entry.provider, !provider.isEmpty { currentProvider = provider }
                 continue
             }
-            if type == "thinking_level_change" {
-                if let level = entry["thinkingLevel"] as? String, !level.isEmpty { currentThinking = level }
+            if entry.type == "thinking_level_change" {
+                if let level = entry.thinkingLevel, !level.isEmpty { currentThinking = level }
                 continue
             }
-            if type == "compaction" || type == "branch_summary" {
-                let summary = (entry["summary"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !summary.isEmpty {
-                    messages.append(ChatMessageDTO(id: entryId, role: "note", text: clip(summary, 4000),
-                                                   blocks: [], ts: ts, kind: type == "compaction" ? "compaction" : "branch"))
+            if entry.type == "compaction" || entry.type == "branch_summary" {
+                if !entry.summary.isEmpty {
+                    messages.append(ChatMessageDTO(id: entryId, role: "note", text: entry.summary,
+                                                   blocks: [], ts: ts, kind: entry.type == "compaction" ? "compaction" : "branch"))
                 }
                 continue
             }
-            if type == "custom_message" {
-                if let display = entry["display"] as? Bool, display == false { continue }
-                let text = contentText(entry["content"]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty {
-                    messages.append(ChatMessageDTO(id: entryId, role: "note", text: clip(text, 2000),
+            if entry.type == "custom_message" {
+                if !entry.display { continue }
+                if !entry.customText.isEmpty {
+                    messages.append(ChatMessageDTO(id: entryId, role: "note", text: entry.customText,
                                                    blocks: [], ts: ts, kind: "custom"))
                 }
                 continue
             }
-            guard type == "message", let message = entry["message"] as? [String: Any] else { continue }
-            let role = message["role"] as? String ?? ""
-            guard role == "user" || role == "assistant" else { continue }
-            var texts: [String] = []
-            var blocks: [ChatBlockDTO] = []
-            if let content = message["content"] as? String {
-                if !content.isEmpty {
-                    texts.append(content)
-                    blocks.append(ChatBlockDTO(type: "text", text: content, tool: nil))
-                }
-            } else if let parts = message["content"] as? [[String: Any]] {
-                for part in parts {
-                    let partType = part["type"] as? String ?? ""
-                    if partType == "text", let text = part["text"] as? String,
-                       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        texts.append(text)
-                        blocks.append(ChatBlockDTO(type: "text", text: text, tool: nil))
-                    } else if role == "assistant" && partType == "thinking" {
-                        let think = ((part["thinking"] as? String) ?? (part["text"] as? String) ?? "")
-                            .trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !think.isEmpty {
-                            blocks.append(ChatBlockDTO(type: "thinking", text: clip(think, 3500), tool: nil))
-                        }
-                    } else if role == "assistant" && partType == "toolCall",
-                              let name = part["name"] as? String, !name.isEmpty {
-                        let toolCallId = part["id"] as? String ?? ""
-                        let arguments = part["arguments"] as? [String: Any]
-                        let result = results[toolCallId]
-                        let tool = ToolCallDTO(id: toolCallId, name: name,
-                                               summary: toolSummary(arguments),
-                                               state: result?.state ?? "pending",
-                                               detail: toolDetail(arguments),
-                                               output: result?.output ?? "")
-                        blocks.append(ChatBlockDTO(type: "tool", text: nil, tool: tool))
-                        if name == "ask_user_question",
-                           let toolCallId = part["id"] as? String,
-                           let arguments = arguments,
-                           let rawQuestions = arguments["questions"] as? [[String: Any]] {
-                            let questions: [QuestionDTO] = rawQuestions.map { raw in
-                                let options: [QuestionOptionDTO] = (raw["options"] as? [[String: Any]] ?? []).map { option in
-                                    QuestionOptionDTO(label: option["label"] as? String ?? "",
-                                                      description: option["description"] as? String ?? "",
-                                                      preview: option["preview"] as? String)
-                                }
-                                return QuestionDTO(header: raw["header"] as? String ?? "",
-                                                   question: raw["question"] as? String ?? "",
-                                                   multiSelect: raw["multiSelect"] as? Bool ?? false,
-                                                   options: options)
-                            }
-                            calls.append(QuestionnaireDTO(toolCallId: toolCallId, questions: questions))
-                        }
+            guard entry.type == "message", entry.role == "user" || entry.role == "assistant" else { continue }
+            if entry.role == "user" {
+                if entry.text.isEmpty || entry.text.hasPrefix("<hc>") { continue }
+                messages.append(ChatMessageDTO(id: entryId, role: "user", text: entry.text, blocks: entry.blocks, ts: ts, kind: nil))
+            } else {
+                var blocks: [ChatBlockDTO] = []
+                for block in entry.blocks {
+                    if block.type == "tool", let tool = block.tool {
+                        let result = results[tool.id]
+                        let resolved = ToolCallDTO(id: tool.id, name: tool.name, summary: tool.summary,
+                                                   state: result?.state ?? "pending",
+                                                   detail: tool.detail,
+                                                   output: result?.output ?? "")
+                        blocks.append(ChatBlockDTO(type: "tool", text: nil, tool: resolved))
+                    } else {
+                        blocks.append(block)
                     }
                 }
+                if !blocks.isEmpty {
+                    messages.append(ChatMessageDTO(id: entryId, role: "assistant", text: entry.text, blocks: blocks, ts: ts, kind: nil))
+                }
             }
-            let text = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            // hc 的终端提示（如「t104 hctest exited」）以不带属性的 <hc> 开头，不算人的消息。
-            if role == "user" && text.hasPrefix("<hc>") { continue }
-            if role == "user" {
-                if text.isEmpty { continue }
-                messages.append(ChatMessageDTO(id: entryId, role: "user", text: text, blocks: blocks, ts: ts, kind: nil))
-            } else if !blocks.isEmpty {
-                messages.append(ChatMessageDTO(id: entryId, role: "assistant", text: text, blocks: blocks, ts: ts, kind: nil))
-            }
+            calls.append(contentsOf: entry.calls)
         }
         // before：取这条消息之前的一页（加载更早）；否则取最后一页。
         var hasEarlier = false

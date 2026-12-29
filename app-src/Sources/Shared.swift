@@ -97,6 +97,7 @@ final class Backend {
         let session: PiSessionDTO
     }
     private var remoteCache: [String: RemoteCacheEntry] = [:]
+    private var remoteSigCache: [String: (sig: String, path: String)] = [:]
     private var localCache: [String: LocalCacheEntry] = [:]
     private var modelsCache: [String: [ModelOptionDTO]] = [:]
     private var todoLocalCache: [String: (stamp: String, todo: TodoDTO)] = [:]
@@ -252,22 +253,18 @@ final class Backend {
     }
 
     private struct LocalMeta {
-        var offset: Int = 0
         var model: String?
         var provider: String?
         var thinking: String?
     }
     private var localMetaCache: [String: LocalMeta] = [:]
 
-    // model_change / thinking_level_change 通常在会话开头，尾部解析看不到；按追加偏移扫这两类小行，避免整份解析。
+    // model_change / thinking_level_change 通常在会话开头，尾部解析看不到；只扫文件头部 64KB 里的这两类小行并缓存。
     private func scanLocalMeta(slug: String, url: URL) -> LocalMeta {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = attrs[.size] as? Int else { return LocalMeta() }
-        var meta = localMetaCache[slug] ?? LocalMeta()
-        if meta.offset > size { meta = LocalMeta() }
-        guard meta.offset < size, let fh = try? FileHandle(forReadingFrom: url) else { return meta }
-        try? fh.seek(toOffset: UInt64(meta.offset))
-        let data = fh.readDataToEndOfFile()
+        if let cached = localMetaCache[url.path] { return cached }
+        var meta = LocalMeta()
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return meta }
+        let data = fh.readData(ofLength: 65536)
         try? fh.close()
         var start = data.startIndex
         while start < data.endIndex {
@@ -288,8 +285,7 @@ final class Backend {
             }
             start = nl < data.endIndex ? data.index(after: nl) : data.endIndex
         }
-        meta.offset = size
-        localMetaCache[slug] = meta
+        localMetaCache[url.path] = meta
         return meta
     }
 
@@ -299,8 +295,16 @@ final class Backend {
         if session.thinking == nil { session.thinking = meta.thinking }
     }
 
-    // 读文件尾部若干行（不够就往前扩），避免每次刷新都解析整份 30MB 会话；hasMoreBefore 表示前面还有内容。
-    private func tailChunk(of url: URL, wantLines: Int) -> (data: Data, hasMoreBefore: Bool)? {
+    private struct LocalLite {
+        let path: String
+        var startOffset: Int
+        var endOffset: Int
+        var entries: [PiEntryLite]
+    }
+    private var localLiteCache: [String: LocalLite] = [:]
+
+    // 读文件尾部若干行（不够就往前扩），返回数据与字节区间。
+    private func tailRange(of url: URL, wantLines: Int) -> (data: Data, startOffset: Int, endOffset: Int)? {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = attrs[.size] as? Int, size > 0 else { return nil }
         var bytes = min(size, 1_500_000)
@@ -310,11 +314,15 @@ final class Backend {
             defer { try? fh.close() }
             try? fh.seek(toOffset: UInt64(start))
             var data = fh.readDataToEndOfFile()
+            let rawCount = data.count
+            var dataStart = start
             if start > 0, let nl = data.firstIndex(of: 0x0A) {
+                let skip = data.distance(from: data.startIndex, to: nl) + 1
                 data = data.subdata(in: data.index(after: nl)..<data.endIndex)
+                dataStart = start + skip
             }
             let lines = data.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
-            if lines >= wantLines || start == 0 { return (data, start > 0) }
+            if lines >= wantLines || start == 0 { return (data, dataStart, start + rawCount) }
             bytes *= 2
         }
     }
@@ -347,9 +355,34 @@ final class Backend {
             if let cached = localCache[slug], cached.stamp == stamp {
                 return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: cached.session, machine: nil)
             }
-            let chunk = tailChunk(of: latest, wantLines: 300)
-            var session = Logic.parsePiSession(chunk?.data ?? Data())
-            if chunk?.hasMoreBefore == true { session.hasEarlier = true }
+            // 增量解析：沿用缓存条目，只解析新追加的完整行；文件被替换或首次则从尾部重读。
+            let size = (try? latest.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            if var lite = localLiteCache[slug], lite.path == latest.path, size >= lite.endOffset {
+                if size > lite.endOffset, let fh = try? FileHandle(forReadingFrom: latest) {
+                    try? fh.seek(toOffset: UInt64(lite.endOffset))
+                    let data = fh.readDataToEndOfFile()
+                    try? fh.close()
+                    if let nl = data.lastIndex(of: 0x0A) {
+                        let complete = data.subdata(in: data.startIndex..<data.index(after: nl))
+                        lite.entries.append(contentsOf: Logic.parsePiEntries(complete))
+                        lite.endOffset += complete.count
+                    }
+                }
+                localLiteCache[slug] = lite
+            } else if let range = tailRange(of: latest, wantLines: 300) {
+                localLiteCache[slug] = LocalLite(path: latest.path, startOffset: range.startOffset,
+                                                 endOffset: range.endOffset,
+                                                 entries: Logic.parsePiEntries(range.data))
+            } else {
+                localLiteCache[slug] = nil
+            }
+            var session: PiSessionDTO
+            if let lite = localLiteCache[slug] {
+                session = Logic.buildSession(entries: lite.entries)
+                if lite.startOffset > 0 { session.hasEarlier = true }
+            } else {
+                session = PiSessionDTO(messages: [], questionnaires: [])
+            }
             applyLocalMeta(&session, meta: meta)
             localCache[slug] = LocalCacheEntry(stamp: stamp, session: session)
             return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: nil)
@@ -361,46 +394,50 @@ final class Backend {
 
     private func loadRemoteChat(spaceId: String, terminal: String, slug: String,
                                 machine: String, status: String?, before: String? = nil) -> ChatDTO {
-        let sigCommand = "d=\"$HOME/.pi/agent/sessions/\"\(shellQuote(slug)); "
-            + "f=$(ls -t \"$d\"/*.jsonl 2>/dev/null | head -1); "
-            + "if [ -z \"$f\" ]; then echo NOSESSION; "
-            + "else s=$(stat -c '%Y:%s' \"$f\" 2>/dev/null || stat -f '%m:%z' \"$f\" 2>/dev/null); "
-            + "echo \"SIG $s $f\"; fi"
-        let sigResult = runProcess(hc, ["exec", "--on", machine, sigCommand], timeout: 8)
-        if sigResult.code != 0 {
-            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
-                           error: "连不上 \(machine)：\(firstLine(String(decoding: sigResult.err, as: UTF8.self)))")
-        }
-        let output = String(decoding: sigResult.out, as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if output.isEmpty || output == "NOSESSION" {
-            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [], error: nil)
-        }
-        guard output.hasPrefix("SIG "), let spaceIndex = output.dropFirst(4).firstIndex(of: " ") else {
-            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
-                           error: "读远程会话失败：返回格式不对")
-        }
-        let sig = String(output[output.index(output.startIndex, offsetBy: 4)..<spaceIndex])
-        let path = String(output[output.index(after: spaceIndex)...])
-        let cacheKey = "\(machine)|\(path)|\(before ?? "")"
-        if let cached = remoteCache[cacheKey], cached.sig == sig {
-            return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: cached.session, machine: machine)
-        }
+        let cacheId = "\(machine)|\(slug)|\(before ?? "")"
         let script = remoteParserScript()
         guard !script.isEmpty else {
             return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
                            error: "读远程会话失败：缺少 parse_session.js")
         }
-        var nodeCommand = "node -e " + shellQuote(script) + " " + shellQuote(path) + " 80"
-        if let before = before, !before.isEmpty { nodeCommand += " " + shellQuote(before) }
-        let nodeResult = runProcess(hc, ["exec", "--on", machine, nodeCommand], timeout: 12)
-        if nodeResult.code != 0 {
+        var nodeArg = " 80"
+        if let before = before, !before.isEmpty { nodeArg += " " + shellQuote(before) }
+        let prev = remoteSigCache[cacheId]
+        let prevKey = prev.map { $0.sig + "|" + $0.path } ?? ""
+        // 一次 ssh 完成：算 sig → 和上次相同直接返回 SAME；变了就地 node 解析并输出 JSON。
+        let command = "d=\"$HOME/.pi/agent/sessions/\"\(shellQuote(slug)); "
+            + "f=$(ls -t \"$d\"/*.jsonl 2>/dev/null | head -1); "
+            + "if [ -z \"$f\" ]; then echo NOSESSION; exit 0; fi; "
+            + "s=$(stat -c '%Y:%s' \"$f\" 2>/dev/null || stat -f '%m:%z' \"$f\" 2>/dev/null); "
+            + "if [ \"$s|$f\" = \(shellQuote(prevKey)) ]; then echo SAME; exit 0; fi; "
+            + "echo \"SIG $s $f\"; "
+            + "node -e \(shellQuote(script)) \"$f\"\(nodeArg)"
+        let result = runProcess(hc, ["exec", "--on", machine, command], timeout: 14)
+        if result.code != 0 {
             return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
-                           error: "读远程会话失败：\(firstLine(String(decoding: nodeResult.err, as: UTF8.self)))")
+                           error: "连不上 \(machine)：\(firstLine(String(decoding: result.err, as: UTF8.self)))")
         }
-        let session = (try? JSONDecoder().decode(PiSessionDTO.self, from: nodeResult.out))
+        let out = result.out
+        let nlIdx = out.firstIndex(of: 0x0A)
+        let firstData = nlIdx.map { out[out.startIndex..<$0] } ?? out
+        let restData = nlIdx.map { out[out.index(after: $0)...] } ?? Data()
+        let firstLine = String(decoding: firstData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if firstLine.isEmpty || firstLine == "NOSESSION" {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [], error: nil)
+        }
+        if firstLine == "SAME", let cached = remoteCache[cacheId] {
+            return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: cached.session, machine: machine)
+        }
+        guard firstLine.hasPrefix("SIG "), let spaceIndex = firstLine.dropFirst(4).firstIndex(of: " ") else {
+            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
+                           error: "读远程会话失败：返回格式不对")
+        }
+        let sig = String(firstLine[firstLine.index(firstLine.startIndex, offsetBy: 4)..<spaceIndex])
+        let path = String(firstLine[firstLine.index(after: spaceIndex)...])
+        let session = (try? JSONDecoder().decode(PiSessionDTO.self, from: Data(restData)))
             ?? PiSessionDTO(messages: [], questionnaires: [])
-        remoteCache[cacheKey] = RemoteCacheEntry(sig: sig, session: session)
+        remoteCache[cacheId] = RemoteCacheEntry(sig: sig, session: session)
+        remoteSigCache[cacheId] = (sig, path)
         return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: machine)
     }
 }

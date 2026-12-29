@@ -487,6 +487,12 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             applyResize(corner: corner, dx: CGFloat(dx), dy: CGFloat(dy))
         case "resizeEnd":
             finishResize()
+        case "copy":
+            let text = body["text"] as? String ?? ""
+            if !text.isEmpty {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
         case "openURL":
             let urlString = body["url"] as? String ?? ""
             if let url = URL(string: urlString),
