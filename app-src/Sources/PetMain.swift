@@ -239,7 +239,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         }
         panel.orderFrontRegardless()
 
-        let popupSize = NSSize(width: 200, height: 34)
+        let popupSize = NSSize(width: 200, height: 37)
         popupPanel = NSPanel(contentRect: NSRect(origin: .zero, size: popupSize),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         popupPanel.level = .floating
@@ -551,7 +551,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
         let width = min(max(textWidth + 24, 48), 300)
-        let size = NSSize(width: width, height: 34)
+        let size = NSSize(width: width, height: 37)
         let pet = panel.frame
         let screen = NSScreen.screens.first(where: { $0.frame.intersects(pet) })
             ?? panel.screen
@@ -568,7 +568,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         var x = preferLeft ? pet.midX - size.width + tailInset : pet.midX - tailInset
         x = max(visible.minX + 4, min(x, visible.maxX - size.width - 4))
         // 桌宠图像在 128 窗口内居中差 4px、图内透明边约 1.4px，气泡下移让三角尖端贴住头顶。
-        var y = pet.maxY - 6
+        var y = pet.maxY - 7.5
         y = min(y, visible.maxY - size.height - 4)
         let tailX = pet.midX - x
         return (NSRect(x: x, y: y, width: size.width, height: size.height), tailX, preferLeft ? "left" : "right")
