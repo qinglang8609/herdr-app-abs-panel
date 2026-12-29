@@ -251,6 +251,54 @@ final class Backend {
         return dto
     }
 
+    private struct LocalMeta {
+        var offset: Int = 0
+        var model: String?
+        var provider: String?
+        var thinking: String?
+    }
+    private var localMetaCache: [String: LocalMeta] = [:]
+
+    // model_change / thinking_level_change 通常在会话开头，尾部解析看不到；按追加偏移扫这两类小行，避免整份解析。
+    private func scanLocalMeta(slug: String, url: URL) -> LocalMeta {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? Int else { return LocalMeta() }
+        var meta = localMetaCache[slug] ?? LocalMeta()
+        if meta.offset > size { meta = LocalMeta() }
+        guard meta.offset < size, let fh = try? FileHandle(forReadingFrom: url) else { return meta }
+        try? fh.seek(toOffset: UInt64(meta.offset))
+        let data = fh.readDataToEndOfFile()
+        try? fh.close()
+        var start = data.startIndex
+        while start < data.endIndex {
+            let nl = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
+            let line = data[start..<nl]
+            if line.count < 4096 {
+                let head = String(decoding: line.prefix(48), as: UTF8.self)
+                if head.contains("\"type\":\"model_change\"") || head.contains("\"type\":\"thinking_level_change\"") {
+                    if let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] {
+                        if (obj["type"] as? String) == "model_change" {
+                            if let model = obj["modelId"] as? String, !model.isEmpty { meta.model = model }
+                            if let provider = obj["provider"] as? String, !provider.isEmpty { meta.provider = provider }
+                        } else if let level = obj["thinkingLevel"] as? String, !level.isEmpty {
+                            meta.thinking = level
+                        }
+                    }
+                }
+            }
+            start = nl < data.endIndex ? data.index(after: nl) : data.endIndex
+        }
+        meta.offset = size
+        localMetaCache[slug] = meta
+        return meta
+    }
+
+    private func applyLocalMeta(_ session: inout PiSessionDTO, meta: LocalMeta) {
+        if session.model == nil { session.model = meta.model }
+        if session.modelProvider == nil { session.modelProvider = meta.provider }
+        if session.thinking == nil { session.thinking = meta.thinking }
+    }
+
     // 读文件尾部若干行（不够就往前扩），避免每次刷新都解析整份 30MB 会话；hasMoreBefore 表示前面还有内容。
     private func tailChunk(of url: URL, wantLines: Int) -> (data: Data, hasMoreBefore: Bool)? {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
@@ -286,10 +334,12 @@ final class Backend {
             return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [], error: nil)
         }
         do {
+            let meta = scanLocalMeta(slug: slug, url: latest)
             if let before = before, !before.isEmpty {
                 // 加载更早：按需要读更多内容（点击触发，频率低）。
                 let data = try Data(contentsOf: latest)
-                let session = Logic.parsePiSession(data, before: before)
+                var session = Logic.parsePiSession(data, before: before)
+                applyLocalMeta(&session, meta: meta)
                 return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: nil)
             }
             let attrs = try? latest.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
@@ -300,6 +350,7 @@ final class Backend {
             let chunk = tailChunk(of: latest, wantLines: 300)
             var session = Logic.parsePiSession(chunk?.data ?? Data())
             if chunk?.hasMoreBefore == true { session.hasEarlier = true }
+            applyLocalMeta(&session, meta: meta)
             localCache[slug] = LocalCacheEntry(stamp: stamp, session: session)
             return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: nil)
         } catch {
