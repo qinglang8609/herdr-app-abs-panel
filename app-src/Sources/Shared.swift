@@ -342,22 +342,22 @@ final class BubbleView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let bubbleRect = NSRect(x: 2, y: 2, width: max(1, bounds.width - 4), height: 26)
+        let bubbleRect = NSRect(x: 3, y: 2.5, width: max(1, bounds.width - 6), height: 26)
         // 与桌宠 codux 一致：白底 + 蓝描边 + 深蓝文字。
         let strokeBlue = NSColor(calibratedRed: 31 / 255.0, green: 107 / 255.0, blue: 242 / 255.0, alpha: 1)
         let fillWhite = NSColor(calibratedRed: 1, green: 1, blue: 1, alpha: 1)
         let textColor = NSColor(calibratedRed: 13 / 255.0, green: 27 / 255.0, blue: 51 / 255.0, alpha: 1)
         let small: CGFloat = 4
         let tx = max(12, min(tailX, bounds.width - 12))
-        let line: CGFloat = 1.5
+        let line: CGFloat = 2.5
 
         // 先把外轮廓（气泡 + 尾巴各外扩 line）涂蓝，再内缩涂白，得到带描边的整块气泡。
         let outerRect = bubbleRect.insetBy(dx: -line, dy: -line)
         let outerPath = roundedPath(outerRect, tl: small + line, tr: small + line, br: small + line, bl: small + line)
         let outerTail = NSBezierPath()
-        outerTail.move(to: NSPoint(x: tx - 6 - line, y: 25.5))
-        outerTail.line(to: NSPoint(x: tx + 6 + line, y: 25.5))
-        outerTail.line(to: NSPoint(x: tx, y: 33 + line))
+        outerTail.move(to: NSPoint(x: tx - 6 - line, y: 26))
+        outerTail.line(to: NSPoint(x: tx + 6 + line, y: 26))
+        outerTail.line(to: NSPoint(x: tx, y: 33.5 + line))
         outerTail.close()
         strokeBlue.setFill()
         outerPath.fill()
@@ -367,9 +367,9 @@ final class BubbleView: NSView {
         fillWhite.setFill()
         path.fill()
         let tail = NSBezierPath()
-        tail.move(to: NSPoint(x: tx - 6, y: 26))
-        tail.line(to: NSPoint(x: tx + 6, y: 26))
-        tail.line(to: NSPoint(x: tx, y: 33))
+        tail.move(to: NSPoint(x: tx - 6, y: 26.5))
+        tail.line(to: NSPoint(x: tx + 6, y: 26.5))
+        tail.line(to: NSPoint(x: tx, y: 33.5))
         tail.close()
         tail.fill()
 
