@@ -13,7 +13,7 @@ final class DialogWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
+final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, NSWindowDelegate {
     private let backend = Backend()
     private let workQueue = DispatchQueue(label: "herdr.dialog.backend", qos: .userInitiated)
     private let defaults = UserDefaults(suiteName: "dev.fanchao.herdrfloat.prefs")
@@ -50,6 +50,10 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         observeParent()
         pollState()
         startTimers()
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        saveDialogFrame()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -156,14 +160,16 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 target = clampFrame(candidate, to: visible)
             }
         }
-        panel = DialogPanel(contentRect: target, styleMask: [.borderless, .nonactivatingPanel],
+        panel = DialogPanel(contentRect: target, styleMask: [.borderless, .resizable, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.level = .normal
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = false
+        panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = false
+        panel.minSize = minDialogSize
+        panel.delegate = self
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         web = makeWebView(frame: NSRect(origin: .zero, size: target.size))
         panel.contentView = web
@@ -325,51 +331,6 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
     }
 
-    private func applyDrag(dx: CGFloat, dy: CGFloat) {
-        var frame = panel.frame
-        frame.origin.x += dx
-        frame.origin.y -= dy
-        panel.setFrameOrigin(frame.origin)
-    }
-
-    private func applyResize(corner: String, dx: CGFloat, dy: CGFloat) {
-        let frame = panel.frame
-        var left = frame.minX
-        var right = frame.maxX
-        var bottom = frame.minY
-        var top = frame.maxY
-        switch corner {
-        case "tl": left += dx; top -= dy
-        case "tr": right += dx; top -= dy
-        case "bl": left += dx; bottom -= dy
-        case "br": right += dx; bottom -= dy
-        default: return
-        }
-        if right - left < minDialogSize.width {
-            if corner == "tl" || corner == "bl" { left = right - minDialogSize.width }
-            else { right = left + minDialogSize.width }
-        }
-        if top - bottom < minDialogSize.height {
-            if corner == "tl" || corner == "tr" { top = bottom + minDialogSize.height }
-            else { bottom = top - minDialogSize.height }
-        }
-        panel.setFrame(NSRect(x: left, y: bottom, width: right - left, height: top - bottom), display: true)
-    }
-
-    private func finishResize() {
-        if let visible = (panel.screen ?? NSScreen.main)?.visibleFrame {
-            var frame = panel.frame
-            if frame.width <= visible.width {
-                frame.origin.x = max(visible.minX, min(frame.origin.x, visible.maxX - frame.width))
-            }
-            if frame.height <= visible.height {
-                frame.origin.y = max(visible.minY, min(frame.origin.y, visible.maxY - frame.height))
-            }
-            panel.setFrameOrigin(frame.origin)
-        }
-        saveDialogFrame()
-    }
-
     private func closeAndQuit() {
         guard !closing else { return }
         closing = true
@@ -474,19 +435,28 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 pushChat(loading, force: true)
                 requestChat()
             }
-        case "drag":
-            let dx = (body["dx"] as? NSNumber)?.doubleValue ?? 0
-            let dy = (body["dy"] as? NSNumber)?.doubleValue ?? 0
-            applyDrag(dx: CGFloat(dx), dy: CGFloat(dy))
-        case "dragEnd":
+        case "dragStart":
+            guard let window = panel else { return }
+            // 用页面内按下的坐标换算窗口坐标（左下原点），比等消息到达再读鼠标位置更准，拖动不跳。
+            let clientX = (body["x"] as? NSNumber)?.doubleValue ?? -1
+            let clientY = (body["y"] as? NSNumber)?.doubleValue ?? -1
+            let loc: NSPoint
+            if clientX >= 0, clientY >= 0 {
+                loc = NSPoint(x: clientX, y: window.frame.height - clientY)
+            } else {
+                loc = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+            }
+            guard let event = NSEvent.mouseEvent(with: .leftMouseDown,
+                                                 location: loc,
+                                                 modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber,
+                                                 context: nil,
+                                                 eventNumber: 0,
+                                                 clickCount: 1,
+                                                 pressure: 1) else { return }
+            window.performDrag(with: event)
             saveDialogFrame()
-        case "resize":
-            let corner = body["corner"] as? String ?? ""
-            let dx = (body["dx"] as? NSNumber)?.doubleValue ?? 0
-            let dy = (body["dy"] as? NSNumber)?.doubleValue ?? 0
-            applyResize(corner: corner, dx: CGFloat(dx), dy: CGFloat(dy))
-        case "resizeEnd":
-            finishResize()
         case "copy":
             let text = body["text"] as? String ?? ""
             if !text.isEmpty {

@@ -1628,7 +1628,19 @@
   }
 
   // Card header: drag to move.
-  document.querySelectorAll('.drag-handle').forEach((handle) => makeDraggable(handle));
+  // 标题条：告诉原生窗口“现在鼠标在可拖动区域”，由系统原生拖动（丝滑、无延迟）。
+  let dragRegionActive = false;
+  const setDragRegion = (active) => {
+    if (active === dragRegionActive) return;
+    dragRegionActive = active;
+    post({ type: 'dragRegion', active });
+  };
+  document.querySelectorAll('.drag-handle').forEach((handle) => {
+    handle.addEventListener('pointermove', (event) => {
+      setDragRegion(!(event.target.closest && event.target.closest('button')));
+    });
+    handle.addEventListener('pointerleave', () => setDragRegion(false));
+  });
 
   // 四角拖动缩放对话框。
   document.querySelectorAll('.resize-handle').forEach((handle) => {

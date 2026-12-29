@@ -130,7 +130,7 @@ body.expanded.closing .card {
   justify-content: center;
   gap: 1px;
   border-bottom: 1px solid var(--hairline);
-  cursor: grab;
+  cursor: default;
 }
 
 .chat-title-wrap {

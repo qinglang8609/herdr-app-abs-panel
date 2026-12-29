@@ -70,21 +70,6 @@ textarea {
   font-family: inherit;
 }
 
-/* ── 四角缩放 ─────────────────────────────── */
-
-.resize-handle {
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  z-index: 30;
-  border-radius: 3px;
-}
-
-.resize-handle.tl { left: 0; top: 0; cursor: nwse-resize; }
-.resize-handle.tr { right: 0; top: 0; cursor: nesw-resize; }
-.resize-handle.bl { left: 0; bottom: 0; cursor: nesw-resize; }
-.resize-handle.br { right: 0; bottom: 0; cursor: nwse-resize; }
-
 /* ── 对话卡片 ─────────────────────────────── */
 
 .card {
@@ -99,7 +84,7 @@ body.expanded .card {
   overflow: hidden;
   border-radius: var(--radius-card);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid rgba(255, 255, 255, 0.10);
   transform-origin: 100% 100%;
   animation: card-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -130,7 +115,8 @@ body.expanded.closing .card {
   justify-content: center;
   gap: 1px;
   border-bottom: 1px solid var(--hairline);
-  cursor: grab;
+  cursor: default;
+  user-select: none;
 }
 
 .chat-title-wrap {

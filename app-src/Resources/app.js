@@ -335,52 +335,6 @@
     return Boolean(sel && !sel.isCollapsed && messagesEl && sel.anchorNode && messagesEl.contains(sel.anchorNode));
   }
 
-  function makeDraggable(node, onRelease, ignoreButtons = true) {
-    let drag = null;
-    node.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0) return;
-      if (ignoreButtons && event.target.closest && event.target.closest('button:not(.space-row)')) return;
-      if (event.target.closest && event.target.closest('textarea, input')) return;
-      event.preventDefault();
-      node.setPointerCapture(event.pointerId);
-      drag = {
-        startX: event.screenX,
-        startY: event.screenY,
-        lastX: event.screenX,
-        lastY: event.screenY,
-        moved: false,
-      };
-    });
-    node.addEventListener('pointermove', (event) => {
-      if (!drag) return;
-      const dx = event.screenX - drag.lastX;
-      const dy = event.screenY - drag.lastY;
-      if (!drag.moved && Math.hypot(event.screenX - drag.startX, event.screenY - drag.startY) > 3) {
-        drag.moved = true;
-      }
-      if (drag.moved && (dx !== 0 || dy !== 0)) {
-        drag.lastX = event.screenX;
-        drag.lastY = event.screenY;
-        post({ type: 'drag', dx, dy });
-      }
-    });
-    const finish = (event) => {
-      if (!drag) return;
-      const current = drag;
-      drag = null;
-      try {
-        node.releasePointerCapture(event.pointerId);
-      } catch (_) {}
-      if (current.moved) {
-        post({ type: 'dragEnd' });
-      } else if (event.type === 'pointerup' && onRelease) {
-        onRelease();
-      }
-    };
-    node.addEventListener('pointerup', finish);
-    node.addEventListener('pointercancel', finish);
-  }
-
   const selectedSpace = () => {
     if (!state) return null;
     return state.spaces.find((space) => space.id === state.selectedSpaceId) || null;
@@ -1628,38 +1582,14 @@
   }
 
   // Card header: drag to move.
-  document.querySelectorAll('.drag-handle').forEach((handle) => makeDraggable(handle));
-
-  // 四角拖动缩放对话框。
-  document.querySelectorAll('.resize-handle').forEach((handle) => {
-    const corner = handle.dataset.corner;
-    let resize = null;
+  // 标题条：按下交给原生窗口做系统拖动（performDrag），跟手顺滑。
+  document.querySelectorAll('.drag-handle').forEach((handle) => {
     handle.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || !document.body.classList.contains('expanded')) return;
+      if (event.button !== 0) return;
+      if (event.target.closest && event.target.closest('button')) return;
       event.preventDefault();
-      event.stopPropagation();
-      handle.setPointerCapture(event.pointerId);
-      resize = { x: event.screenX, y: event.screenY };
+      post({ type: 'dragStart', x: event.clientX, y: event.clientY });
     });
-    handle.addEventListener('pointermove', (event) => {
-      if (!resize) return;
-      const dx = event.screenX - resize.x;
-      const dy = event.screenY - resize.y;
-      if (dx === 0 && dy === 0) return;
-      resize.x = event.screenX;
-      resize.y = event.screenY;
-      post({ type: 'resize', corner, dx, dy });
-    });
-    const finish = (event) => {
-      if (!resize) return;
-      resize = null;
-      try {
-        handle.releasePointerCapture(event.pointerId);
-      } catch (_) {}
-      post({ type: 'resizeEnd' });
-    };
-    handle.addEventListener('pointerup', finish);
-    handle.addEventListener('pointercancel', finish);
   });
 
   document.getElementById('close-btn').addEventListener('click', () => post({ type: 'closeDialog' }));
