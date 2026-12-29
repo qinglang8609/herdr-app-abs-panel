@@ -302,6 +302,8 @@
   let pointerDown = false;
   let pendingChatRender = false;
   let renderedSpaceId = null;
+  let seenEntryKeys = new Set();
+  let suppressEnterOnce = false;
   let olderMessages = [];
   let olderSpaceId = null;
   let moreEarlier = null;
@@ -539,6 +541,7 @@
       olderMessages = [];
       moreEarlier = null;
       earlierLoading = false;
+      seenEntryKeys = new Set();
     }
     chat = next;
     const openIds = new Set((next.questionnaires || []).map((q) => q.toolCallId));
@@ -1303,7 +1306,7 @@
         if (message.role === 'user') {
           group = null;
           lastUserTs = message.ts || lastUserTs;
-          entries.push({ type: 'user', message });
+          entries.push({ type: 'user', key: `user:${message.id || index}`, message });
           continue;
         }
         if (message.role === 'note') {
@@ -1317,7 +1320,7 @@
         blocks.forEach((block, bi) => {
           if (block.type === 'text' && block.text) {
             group = null;
-            entries.push({ type: 'prose', text: block.text });
+            entries.push({ type: 'prose', key: `text:${msgKey}:${bi}`, text: block.text });
             return;
           }
           const isBlock = (block.type === 'thinking' && block.text) || (block.type === 'tool' && block.tool);
@@ -1341,28 +1344,40 @@
         entry.running = working && entry === tailEntry;
       }
       const hasRunningGroup = entries.some((entry) => entry.type === 'activity' && entry.running);
+      // 新出现的条目淡入上浮；整页首帧或加载更早的消息不播动画，避免整屏闪。
+      const animateNew = !suppressEnterOnce && seenEntryKeys.size > 0;
+      suppressEnterOnce = false;
+      const currentKeys = new Set();
+      const appendEntry = (node, key) => {
+        if (key) {
+          currentKeys.add(key);
+          if (animateNew && !seenEntryKeys.has(key)) node.classList.add('enter');
+        }
+        messagesEl.appendChild(node);
+      };
       for (const entry of entries) {
         if (entry.type === 'user') {
           const row = el('div', 'msg user');
           const bubble = el('div', 'bubble');
           appendMarkdown(bubble, stripHcTag(entry.message.text));
           row.appendChild(bubble);
-          messagesEl.appendChild(row);
+          appendEntry(row, entry.key);
           continue;
         }
         if (entry.type === 'prose') {
-          messagesEl.appendChild(proseRowEl(entry.text));
+          appendEntry(proseRowEl(entry.text), entry.key);
           continue;
         }
         if (entry.type === 'note') {
-          messagesEl.appendChild(noteRowEl(entry));
+          appendEntry(noteRowEl(entry), entry.key);
           continue;
         }
         const lastPart = entry.parts[entry.parts.length - 1];
         const pendingTools = entry.parts.some((part) => part.type === 'tool' && part.call.state === 'pending');
         const liveThink = entry.running && (!lastPart || lastPart.type !== 'thinking') && !pendingTools;
-        messagesEl.appendChild(processGroupEl(entry, entry.running, liveThink));
+        appendEntry(processGroupEl(entry, entry.running, liveThink), entry.key);
       }
+      seenEntryKeys = currentKeys;
       for (const pending of pendingList) {
         const row = el('div', 'msg user pending');
         const bubble = el('div', 'bubble', pending.text);
@@ -1661,6 +1676,7 @@
     const beforeTop = messagesEl.scrollTop;
     olderMessages = incoming.concat(olderMessages);
     moreEarlier = Boolean(payload.hasEarlier);
+    suppressEnterOnce = true;
     lastChatRenderKey = '';
     renderChat();
     // 上面插入新内容后把视口锚在原处，不跳。

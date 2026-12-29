@@ -392,6 +392,16 @@ body.expanded.closing .card {
   line-height: 1.68;
 }
 
+/* 新消息/新结果淡入上浮，避免突然跳出 */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.enter {
+  animation: rise-in 0.24s ease-out both;
+}
+
 /* ── Markdown ─────────────────────────────── */
 
 .bubble strong {
@@ -1655,6 +1665,7 @@ body.expanded.closing .card {
   .tool-head.running .tool-icon,
   .process-mark,
   .agent-spin { animation: none !important; }
+  .enter { animation: none; }
   body.expanded .card { animation-duration: 0.01s; }
   body.expanded.closing .card { animation-duration: 0.01s; }
   .workspace-popover,
