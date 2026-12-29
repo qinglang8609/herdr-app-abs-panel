@@ -227,10 +227,10 @@ body.expanded.closing .card {
   transform: translateX(-50%);
   z-index: 8;
   padding: 4px 12px;
-  border: 0;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--chrome);
+  color: var(--fg);
   font: inherit;
   font-size: var(--text-meta);
   cursor: pointer;
@@ -238,7 +238,8 @@ body.expanded.closing .card {
 }
 
 .new-msg-btn:hover {
-  filter: brightness(1.1);
+  background: var(--raised);
+  color: var(--bright);
 }
 
 .code-wrap {
