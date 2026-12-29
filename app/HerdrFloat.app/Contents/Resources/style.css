@@ -308,6 +308,29 @@ body.expanded.closing .card {
   pointer-events: none;
 }
 
+.load-earlier {
+  align-self: center;
+  margin: 0 0 4px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
+}
+
+.load-earlier:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.load-earlier:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .empty-state {
   margin: auto;
   padding: 16px;

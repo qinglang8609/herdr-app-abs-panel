@@ -232,25 +232,47 @@ final class Backend {
         ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
                 messages: session.messages, questionnaires: session.questionnaires, error: nil,
                 model: session.model, modelProvider: session.modelProvider, thinking: session.thinking,
-                models: modelsFor(machine: machine))
+                models: modelsFor(machine: machine), hasEarlier: session.hasEarlier)
     }
 
-    func loadChat(spaceId: String, terminal: String, cwd: String, machine: String?, status: String?) -> ChatDTO {
+    func loadChat(spaceId: String, terminal: String, cwd: String, machine: String?, status: String?,
+                  before: String? = nil) -> ChatDTO {
         let effectiveCwd = foregroundCwd(terminal: terminal, fallback: cwd)
         let slug = Logic.piSlug(forCwd: effectiveCwd)
         var dto: ChatDTO
         if let machine = machine, !machine.isEmpty {
             dto = loadRemoteChat(spaceId: spaceId, terminal: terminal, slug: slug,
-                                 machine: machine, status: status)
+                                 machine: machine, status: status, before: before)
         } else {
-            dto = loadLocalChat(spaceId: spaceId, terminal: terminal, slug: slug, status: status)
+            dto = loadLocalChat(spaceId: spaceId, terminal: terminal, slug: slug, status: status, before: before)
         }
         let fingerprint = dto.messages.suffix(2).map { "\($0.id)|\($0.ts)" }.joined(separator: ",")
         dto.todo = loadTodo(cwd: effectiveCwd, machine: machine, fingerprint: fingerprint)
         return dto
     }
 
-    private func loadLocalChat(spaceId: String, terminal: String, slug: String, status: String?) -> ChatDTO {
+    // 读文件尾部若干行（不够就往前扩），避免每次刷新都解析整份 30MB 会话；hasMoreBefore 表示前面还有内容。
+    private func tailChunk(of url: URL, wantLines: Int) -> (data: Data, hasMoreBefore: Bool)? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? Int, size > 0 else { return nil }
+        var bytes = min(size, 1_500_000)
+        while true {
+            let start = max(0, size - bytes)
+            guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? fh.close() }
+            try? fh.seek(toOffset: UInt64(start))
+            var data = fh.readDataToEndOfFile()
+            if start > 0, let nl = data.firstIndex(of: 0x0A) {
+                data = data.subdata(in: data.index(after: nl)..<data.endIndex)
+            }
+            let lines = data.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
+            if lines >= wantLines || start == 0 { return (data, start > 0) }
+            bytes *= 2
+        }
+    }
+
+    private func loadLocalChat(spaceId: String, terminal: String, slug: String, status: String?,
+                               before: String? = nil) -> ChatDTO {
         let dir = home.appendingPathComponent(".pi/agent/sessions").appendingPathComponent(slug)
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         let files = ((try? FileManager.default.contentsOfDirectory(
@@ -264,13 +286,20 @@ final class Backend {
             return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [], error: nil)
         }
         do {
+            if let before = before, !before.isEmpty {
+                // 加载更早：按需要读更多内容（点击触发，频率低）。
+                let data = try Data(contentsOf: latest)
+                let session = Logic.parsePiSession(data, before: before)
+                return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: nil)
+            }
             let attrs = try? latest.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
             let stamp = "\(latest.path)|\(attrs?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(attrs?.fileSize ?? 0)"
             if let cached = localCache[slug], cached.stamp == stamp {
                 return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: cached.session, machine: nil)
             }
-            let data = try Data(contentsOf: latest)
-            let session = Logic.parsePiSession(data)
+            let chunk = tailChunk(of: latest, wantLines: 300)
+            var session = Logic.parsePiSession(chunk?.data ?? Data())
+            if chunk?.hasMoreBefore == true { session.hasEarlier = true }
             localCache[slug] = LocalCacheEntry(stamp: stamp, session: session)
             return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: nil)
         } catch {
@@ -280,7 +309,7 @@ final class Backend {
     }
 
     private func loadRemoteChat(spaceId: String, terminal: String, slug: String,
-                                machine: String, status: String?) -> ChatDTO {
+                                machine: String, status: String?, before: String? = nil) -> ChatDTO {
         let sigCommand = "d=\"$HOME/.pi/agent/sessions/\"\(shellQuote(slug)); "
             + "f=$(ls -t \"$d\"/*.jsonl 2>/dev/null | head -1); "
             + "if [ -z \"$f\" ]; then echo NOSESSION; "
@@ -302,7 +331,7 @@ final class Backend {
         }
         let sig = String(output[output.index(output.startIndex, offsetBy: 4)..<spaceIndex])
         let path = String(output[output.index(after: spaceIndex)...])
-        let cacheKey = "\(machine)|\(path)"
+        let cacheKey = "\(machine)|\(path)|\(before ?? "")"
         if let cached = remoteCache[cacheKey], cached.sig == sig {
             return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: cached.session, machine: machine)
         }
@@ -311,7 +340,8 @@ final class Backend {
             return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
                            error: "读远程会话失败：缺少 parse_session.js")
         }
-        let nodeCommand = "node -e " + shellQuote(script) + " " + shellQuote(path)
+        var nodeCommand = "node -e " + shellQuote(script) + " " + shellQuote(path) + " 80"
+        if let before = before, !before.isEmpty { nodeCommand += " " + shellQuote(before) }
         let nodeResult = runProcess(hc, ["exec", "--on", machine, nodeCommand], timeout: 12)
         if nodeResult.code != 0 {
             return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],

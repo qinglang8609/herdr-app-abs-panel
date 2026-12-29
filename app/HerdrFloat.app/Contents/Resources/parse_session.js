@@ -1,5 +1,7 @@
 const fs = require("fs");
 const file = process.argv[1];
+const limit = parseInt(process.argv[2] || "80", 10) || 80;
+const before = process.argv[3] || "";
 const lines = fs.readFileSync(file, "utf8").split("\n");
 
 function clip(text, limit) {
@@ -249,13 +251,24 @@ for (const entry of visible) {
       ts,
     });
   }
-  if (messages.length > 80) messages.shift();
 }
 
-const questionnaires = calls.filter((call) => !answered.has(call.toolCallId));
+let hasEarlier = false;
+let windowMessages = messages;
+if (before) {
+  const idx = messages.findIndex((m) => m.id === before);
+  const prefix = idx >= 0 ? messages.slice(0, idx) : messages;
+  hasEarlier = prefix.length > limit;
+  windowMessages = prefix.slice(-limit);
+} else {
+  hasEarlier = messages.length > limit;
+  windowMessages = messages.slice(-limit);
+}
+const questionnaires = before ? [] : calls.filter((call) => !answered.has(call.toolCallId));
 process.stdout.write(JSON.stringify({
-  messages,
+  messages: windowMessages,
   questionnaires,
+  hasEarlier,
   model: currentModel,
   modelProvider: currentProvider,
   thinking: currentThinking,

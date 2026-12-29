@@ -302,6 +302,10 @@
   let pointerDown = false;
   let pendingChatRender = false;
   let renderedSpaceId = null;
+  let olderMessages = [];
+  let olderSpaceId = null;
+  let moreEarlier = null;
+  let earlierLoading = false;
 
   // hc send 会给经 API 送进终端的消息包一层 <hc from="主机/ppid:123">…</hc>，气泡显示时剥掉。
   function stripHcTag(text) {
@@ -530,6 +534,12 @@
   function applyChat(next) {
     if (!next || typeof next !== 'object') return;
     if (!state || next.spaceId !== state.selectedSpaceId) return;
+    if (olderSpaceId !== next.spaceId) {
+      olderSpaceId = next.spaceId;
+      olderMessages = [];
+      moreEarlier = null;
+      earlierLoading = false;
+    }
     chat = next;
     const openIds = new Set((next.questionnaires || []).map((q) => q.toolCallId));
     for (const [id, draft] of qDrafts) {
@@ -1223,6 +1233,21 @@
     return toggleableItem(note.key, head, body, top);
   }
 
+  function requestOlderMessages() {
+    if (earlierLoading || !state) return;
+    const currentChat = chat && chat.spaceId === state.selectedSpaceId ? chat : null;
+    if (!currentChat) return;
+    const canLoadEarlier = moreEarlier === null ? Boolean(currentChat.hasEarlier) : moreEarlier;
+    if (!canLoadEarlier) return;
+    const liveMessages = currentChat.messages || [];
+    const oldest = olderMessages[0] || liveMessages[0];
+    if (!oldest || !oldest.id) return;
+    earlierLoading = true;
+    lastChatRenderKey = '';
+    renderChat();
+    post({ type: 'loadEarlier', beforeId: oldest.id });
+  }
+
   function renderChat() {
     if (!messagesEl || !state) return;
     const space = selectedSpace();
@@ -1230,7 +1255,7 @@
     const pendingList = pendingBySpace.get(state.selectedSpaceId) || [];
     const questionnaires = currentChat ? (currentChat.questionnaires || []) : [];
     const pendingKey = pendingList.map((p) => [p.id, p.state]);
-    const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, currentChat, pendingKey]);
+    const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, currentChat, pendingKey, olderMessages.length, moreEarlier]);
     if (key === lastChatRenderKey && !pendingScroll) return;
     // 拖选或已选中消息文字时不重建 DOM，免得选中被清掉/串成全选；等松开且选中消失再补渲染。
     if (renderedSpaceId === state.selectedSpaceId && (pointerDown || messageSelectionActive())) {
@@ -1244,7 +1269,8 @@
     const previousScrollTop = messagesEl.scrollTop;
     const nearBottom = messagesEl.children.length === 0
       || (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80);
-    const messages = space && space.terminal && currentChat ? currentChat.messages : [];
+    const liveMessages = space && space.terminal && currentChat ? currentChat.messages : [];
+    const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages;
     const working = Boolean(space && space.status === 'working');
     messagesEl.textContent = '';
 
@@ -1259,6 +1285,14 @@
     } else if (!messages.length && !pendingList.length && !questionnaires.length && !working) {
       messagesEl.appendChild(el('div', 'empty-state', '这个工作区还没有 pi 对话'));
     } else {
+      const canLoadEarlier = moreEarlier === null ? Boolean(currentChat && currentChat.hasEarlier) : moreEarlier;
+      if (canLoadEarlier) {
+        const btn = el('button', 'load-earlier' + (earlierLoading ? ' loading' : ''), earlierLoading ? '加载中…' : '加载更早的消息');
+        btn.type = 'button';
+        btn.disabled = earlierLoading;
+        btn.addEventListener('click', () => requestOlderMessages());
+        messagesEl.appendChild(btn);
+      }
       const lastIndex = messages.length - 1;
       const lastMessage = messages[lastIndex];
       const entries = [];
@@ -1551,6 +1585,8 @@
     minimapFrame = requestAnimationFrame(() => {
       minimapFrame = 0;
       updateMinimapActive();
+      // 滚到顶自动加载更早的历史。
+      if (messagesEl.scrollTop <= 24 && messagesEl.scrollHeight > messagesEl.clientHeight + 24) requestOlderMessages();
     });
   };
   messagesEl.addEventListener('scroll', scheduleMinimapActive, { passive: true });
@@ -1616,6 +1652,22 @@
     });
   }, 1000);
 
+  function onEarlier(payload) {
+    earlierLoading = false;
+    if (!payload || !state || payload.spaceId !== state.selectedSpaceId) return;
+    const existing = new Set(olderMessages.map((m) => m.id));
+    const incoming = (payload.messages || []).filter((m) => !existing.has(m.id));
+    const beforeHeight = messagesEl.scrollHeight;
+    const beforeTop = messagesEl.scrollTop;
+    olderMessages = incoming.concat(olderMessages);
+    moreEarlier = Boolean(payload.hasEarlier);
+    lastChatRenderKey = '';
+    renderChat();
+    // 上面插入新内容后把视口锚在原处，不跳。
+    messagesEl.scrollTop = beforeTop + (messagesEl.scrollHeight - beforeHeight);
+  }
+
+  window.onEarlier = onEarlier;
   window.applyState = applyState;
   window.applyChat = applyChat;
   window.onSendResult = onSendResult;

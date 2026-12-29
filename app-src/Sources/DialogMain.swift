@@ -506,6 +506,24 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let terminal = body["terminal"] as? String ?? ""
             let text = body["text"] as? String ?? ""
             handleSend(id: id, terminal: terminal, text: text)
+        case "loadEarlier":
+            let before = body["beforeId"] as? String ?? ""
+            guard let space = selectedSpace(), !before.isEmpty,
+                  let terminal = space.terminal, !terminal.isEmpty,
+                  let cwd = lastState?.cwds[terminal], !cwd.isEmpty else { return }
+            let spaceId = space.id
+            let machine = space.machine
+            let status = space.status
+            workQueue.async { [weak self] in
+                guard let self = self else { return }
+                let dto = self.backend.loadChat(spaceId: spaceId, terminal: terminal, cwd: cwd,
+                                                machine: machine, status: status, before: before)
+                let payload = EarlierDTO(spaceId: spaceId, messages: dto.messages, hasEarlier: dto.hasEarlier)
+                let json = Logic.encodeJSON(payload)
+                DispatchQueue.main.async {
+                    self.evaluate("if (window.onEarlier) window.onEarlier(\(json));")
+                }
+            }
         case "setModel":
             let terminal = body["terminal"] as? String ?? ""
             let provider = body["provider"] as? String ?? ""

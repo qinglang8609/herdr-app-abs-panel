@@ -95,6 +95,7 @@ struct PiSessionDTO: Codable {
     var model: String? = nil
     var modelProvider: String? = nil
     var thinking: String? = nil
+    var hasEarlier: Bool = false
 }
 
 struct ChatDTO: Codable {
@@ -109,6 +110,13 @@ struct ChatDTO: Codable {
     var thinking: String? = nil
     var models: [ModelOptionDTO] = []
     var todo: TodoDTO? = nil
+    var hasEarlier: Bool = false
+}
+
+struct EarlierDTO: Codable {
+    let spaceId: String
+    let messages: [ChatMessageDTO]
+    let hasEarlier: Bool
 }
 
 struct SendResultDTO: Codable {
@@ -371,7 +379,7 @@ enum Logic {
             .joined(separator: "\n")
     }
 
-    static func parsePiSession(_ data: Data, limit: Int = 80) -> PiSessionDTO {
+    static func parsePiSession(_ data: Data, limit: Int = 80, before: String? = nil) -> PiSessionDTO {
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let isoPlain = ISO8601DateFormatter()
@@ -535,12 +543,25 @@ enum Logic {
                 messages.append(ChatMessageDTO(id: entryId, role: "assistant", text: text, blocks: blocks, ts: ts, kind: nil))
             }
         }
-        if messages.count > limit {
+        // before：取这条消息之前的一页（加载更早）；否则取最后一页。
+        var hasEarlier = false
+        if let before = before, !before.isEmpty {
+            if let idx = messages.firstIndex(where: { $0.id == before }) {
+                let prefix = Array(messages[..<idx])
+                hasEarlier = prefix.count > limit
+                messages = Array(prefix.suffix(limit))
+            } else {
+                hasEarlier = messages.count > limit
+                messages = Array(messages.suffix(limit))
+            }
+        } else {
+            hasEarlier = messages.count > limit
             messages = Array(messages.suffix(limit))
         }
-        let pending = calls.filter { !answered.contains($0.toolCallId) }
+        let pending = before == nil ? calls.filter { !answered.contains($0.toolCallId) } : []
         return PiSessionDTO(messages: messages, questionnaires: pending,
-                            model: currentModel, modelProvider: currentProvider, thinking: currentThinking)
+                            model: currentModel, modelProvider: currentProvider,
+                            thinking: currentThinking, hasEarlier: hasEarlier)
     }
 
     static func answerSteps(terminal: String, answers: [[String: Any]], questions: [[String: Any]], cancel: Bool) -> (steps: [[String]], error: String?) {
