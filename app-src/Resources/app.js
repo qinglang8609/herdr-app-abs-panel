@@ -303,6 +303,8 @@
   let pendingChatRender = false;
   let renderedSpaceId = null;
   let seenEntryKeys = new Set();
+  let seenPartKeys = new Set();
+  let enterCtx = null;
   let suppressEnterOnce = false;
   let olderMessages = [];
   let olderSpaceId = null;
@@ -542,6 +544,7 @@
       moreEarlier = null;
       earlierLoading = false;
       seenEntryKeys = new Set();
+      seenPartKeys = new Set();
     }
     chat = next;
     const openIds = new Set((next.questionnaires || []).map((q) => q.toolCallId));
@@ -629,7 +632,7 @@
   let minimapCount = -1;
 
   function minimapRows() {
-    return messagesEl ? [...messagesEl.querySelectorAll('.msg.user')] : [];
+    return messagesEl ? [...messagesEl.querySelectorAll('.msg.user:not(.pending)')] : [];
   }
 
   function updateMinimapActive() {
@@ -1157,6 +1160,16 @@
     return `${Math.floor(m / 60)}h ${m % 60}m`;
   }
 
+  // 新条目淡入：把 key 记进本轮集合，上次没有过的才加 .enter。
+  function markEnter(node, key, isPart) {
+    if (!enterCtx || !key) return node;
+    const cur = isPart ? enterCtx.curParts : enterCtx.curEntries;
+    const seen = isPart ? enterCtx.seenParts : enterCtx.seenEntries;
+    cur.add(key);
+    if (enterCtx.animate && !seen.has(key)) node.classList.add('enter');
+    return node;
+  }
+
   function proseRowEl(text) {
     const row = el('div', 'msg assistant');
     const bubble = el('div', 'bubble');
@@ -1192,7 +1205,8 @@
     while (index < parts.length) {
       const part = parts[index];
       if (part.type === 'thinking') {
-        body.appendChild(thinkItemEl(part, running && part === lastPart));
+        const thinkNode = thinkItemEl(part, running && part === lastPart);
+        body.appendChild(markEnter(thinkNode, part.key, true));
         index += 1;
         continue;
       }
@@ -1203,9 +1217,11 @@
         next += 1;
       }
       if (run.length === 1) {
-        body.appendChild(toolItemEl(part.call, running));
+        const toolNode = toolItemEl(part.call, running);
+        body.appendChild(markEnter(toolNode, 'tool:' + (part.call.id || part.call.name), true));
       } else {
-        body.appendChild(toolRunGroupEl(run, running));
+        const groupNode = toolRunGroupEl(run, running);
+        body.appendChild(markEnter(groupNode, 'tgroup:' + (run[0].call.id || run[0].call.name), true));
       }
       index = next;
     }
@@ -1348,11 +1364,10 @@
       const animateNew = !suppressEnterOnce && seenEntryKeys.size > 0;
       suppressEnterOnce = false;
       const currentKeys = new Set();
+      const currentPartKeys = new Set();
+      enterCtx = { animate: animateNew, seenEntries: seenEntryKeys, seenParts: seenPartKeys, curEntries: currentKeys, curParts: currentPartKeys };
       const appendEntry = (node, key) => {
-        if (key) {
-          currentKeys.add(key);
-          if (animateNew && !seenEntryKeys.has(key)) node.classList.add('enter');
-        }
+        markEnter(node, key, false);
         messagesEl.appendChild(node);
       };
       for (const entry of entries) {
@@ -1378,12 +1393,14 @@
         appendEntry(processGroupEl(entry, entry.running, liveThink), entry.key);
       }
       seenEntryKeys = currentKeys;
+      seenPartKeys = currentPartKeys;
+      enterCtx = null;
       for (const pending of pendingList) {
         const row = el('div', 'msg user pending');
         const bubble = el('div', 'bubble', pending.text);
         bubble.appendChild(el('div', 'pending-tag', pending.state === 'sending' ? '发送中…' : '待发送'));
         row.appendChild(bubble);
-        messagesEl.appendChild(row);
+        messagesEl.appendChild(markEnter(row, `pending:${pending.id}`, false));
       }
       if (working && !hasRunningGroup && (!lastMessage || lastMessage.role === 'user' || entries.every((entry) => entry.type !== 'activity'))) {
         messagesEl.appendChild(processGroupEl({ key: 'live-turn', parts: [], startTs: lastUserTs || Date.now(), endTs: 0 }, true, true));
