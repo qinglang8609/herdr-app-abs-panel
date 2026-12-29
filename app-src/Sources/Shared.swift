@@ -57,7 +57,10 @@ final class Backend {
             ?? home.appendingPathComponent(".local/bin/hc").path
     }
 
-    func loadFloatingVisible() -> Bool {
+    private var sharedCache: (stamp: String, object: [String: Any])?
+
+    // shared.json 每秒读一次，按 mtime/size 缓存解析结果，文件不变就不重新解析。
+    private func sharedJSON() -> [String: Any] {
         let appHome: URL
         if let custom = ProcessInfo.processInfo.environment["HERDR_APP_HOME"], !custom.isEmpty {
             appHome = URL(fileURLWithPath: custom)
@@ -65,27 +68,23 @@ final class Backend {
             appHome = home.appendingPathComponent(".config/herdr-app")
         }
         let shared = appHome.appendingPathComponent("shared.json")
+        let attrs = try? shared.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let stamp = "\(attrs?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(attrs?.fileSize ?? 0)"
+        if let cached = sharedCache, cached.stamp == stamp { return cached.object }
         guard let data = try? Data(contentsOf: shared),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let value = object["herdrfloat.visible"] as? Bool else {
-            return true
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return sharedCache?.object ?? [:]
         }
-        return value
+        sharedCache = (stamp, object)
+        return object
+    }
+
+    func loadFloatingVisible() -> Bool {
+        (sharedJSON()["herdrfloat.visible"] as? Bool) ?? true
     }
 
     func loadFloatingResetAt() -> Double {
-        let appHome: URL
-        if let custom = ProcessInfo.processInfo.environment["HERDR_APP_HOME"], !custom.isEmpty {
-            appHome = URL(fileURLWithPath: custom)
-        } else {
-            appHome = home.appendingPathComponent(".config/herdr-app")
-        }
-        let shared = appHome.appendingPathComponent("shared.json")
-        guard let data = try? Data(contentsOf: shared),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let value = object["herdrfloat.resetAt"] as? NSNumber else {
-            return 0
-        }
+        guard let value = sharedJSON()["herdrfloat.resetAt"] as? NSNumber else { return 0 }
         return value.doubleValue
     }
 
@@ -101,19 +100,33 @@ final class Backend {
     private var localCache: [String: LocalCacheEntry] = [:]
     private var modelsCache: [String: [ModelOptionDTO]] = [:]
     private var todoLocalCache: [String: (stamp: String, todo: TodoDTO)] = [:]
-    private var todoRemoteCache: [String: (fingerprint: String, todo: TodoDTO)] = [:]
+    private var todoRemoteCache: [String: (fingerprint: String, todo: TodoDTO, at: Date)] = [:]
+    private var hcLsCache: (at: Date, parsed: (cwds: [String: String], machines: [String: String], workingCount: Int))?
+    private var cwdCache: [String: (at: Date, cwd: String)] = [:]
+    private var parserScriptCache: String?
 
     private func remoteParserScript() -> String {
+        if let cached = parserScriptCache { return cached }
         if let url = appResourcesURL()?.appendingPathComponent("parse_session.js"),
            let text = try? String(contentsOf: url, encoding: .utf8) {
+            parserScriptCache = text
             return text
         }
         return ""
     }
 
     func loadState() -> StateSnapshot {
-        let hcResult = runProcess(hc, ["ls", "--json"])
-        let hcParsed = Logic.parseHcLs(hcResult.out)
+        // hc ls 结果（终端目录/机器连接）变化慢，3 秒内复用，省掉每秒一次子进程。
+        let hcParsed: (cwds: [String: String], machines: [String: String], workingCount: Int)
+        var hcFailed = false
+        if let cached = hcLsCache, Date().timeIntervalSince(cached.at) < 3 {
+            hcParsed = cached.parsed
+        } else {
+            let hcResult = runProcess(hc, ["ls", "--json"])
+            hcFailed = hcResult.code != 0
+            hcParsed = Logic.parseHcLs(hcResult.out)
+            hcLsCache = (Date(), hcParsed)
+        }
 
         let herdrResult = runProcess(herdrApp, ["ls"])
         var spaces: [SpaceDTO] = []
@@ -133,7 +146,7 @@ final class Backend {
             let message = firstLine(String(decoding: raw, as: UTF8.self))
             error = message.isEmpty ? "读不到 Herdr 窗口" : "读不到 Herdr 窗口：\(message)"
         }
-        if hcResult.code != 0 && error == nil {
+        if hcFailed && error == nil {
             error = "读不到终端目录（hc ls 失败）"
         }
         return StateSnapshot(spaces: spaces, machines: hcParsed.machines, cwds: hcParsed.cwds,
@@ -141,6 +154,9 @@ final class Backend {
     }
 
     private func foregroundCwd(terminal: String, fallback: String) -> String {
+        if let cached = cwdCache[terminal], Date().timeIntervalSince(cached.at) < 5 {
+            return cached.cwd
+        }
         let result = runProcess(hc, ["get", terminal, "--json"], timeout: 8)
         guard result.code == 0,
               let object = try? JSONSerialization.jsonObject(with: result.out) as? [String: Any],
@@ -148,6 +164,7 @@ final class Backend {
               let cwd = foreground["cwd"] as? String, !cwd.isEmpty else {
             return fallback
         }
+        cwdCache[terminal] = (Date(), cwd)
         return cwd
     }
 
@@ -172,7 +189,11 @@ final class Backend {
         guard !trimmed.isEmpty else { return TodoDTO(file: "", items: [], doneCount: 0, error: nil) }
         if let machine = machine, !machine.isEmpty {
             let key = "\(machine)|\(trimmed)"
-            if let cached = todoRemoteCache[key], cached.fingerprint == fingerprint { return cached.todo }
+            if let cached = todoRemoteCache[key] {
+                if cached.fingerprint == fingerprint { return cached.todo }
+                // 远程取 todo 走 ssh，8 秒内不重复跑。
+                if Date().timeIntervalSince(cached.at) < 8 { return cached.todo }
+            }
             let script = "d=\(shellQuote(trimmed)); for i in 1 2 3; do f=\"$d/.brain/todo.md\"; "
                 + "if [ -f \"$f\" ]; then echo \"FILE $f\"; cat \"$f\"; exit 0; fi; d=$(dirname \"$d\"); done; echo NOFILE"
             let result = runProcess(hc, ["exec", "--on", machine, script], timeout: 8)
@@ -184,7 +205,7 @@ final class Backend {
             let body = lines.count > 1 ? String(lines[1]) : ""
             let items = Logic.parseTodo(body)
             let todo = TodoDTO(file: path, items: items, doneCount: items.filter { $0.state == "done" }.count, error: nil)
-            todoRemoteCache[key] = (fingerprint, todo)
+            todoRemoteCache[key] = (fingerprint, todo, Date())
             return todo
         }
         var dir = URL(fileURLWithPath: trimmed)

@@ -23,6 +23,9 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private var lastState: StateSnapshot?
     private var lastChat: ChatDTO?
     private var lastChatJSON: String?
+    private var lastStateJSON: String?
+    private var lastChatFetchAt = Date.distantPast
+    private var lastChatStatus: String?
     private var selectedSpaceId: String?
     private var stateBusy = false
     private var chatBusy = false
@@ -205,10 +208,20 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         stateTimer = state
 
         let chat = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
-            self?.requestChat()
+            self?.chatTick()
         }
         RunLoop.main.add(chat, forMode: .common)
         chatTimer = chat
+    }
+
+    // 运行中/等待确认每 1.5 秒刷对话；空闲和已完成 6 秒一次（远程每次刷新要 ssh），状态变化当拍立即刷。
+    private func chatTick() {
+        guard let space = selectedSpace() else { return }
+        let active = space.status == "working" || space.status == "blocked"
+        let changed = space.status != lastChatStatus
+        lastChatStatus = space.status
+        if !active && !changed && Date().timeIntervalSince(lastChatFetchAt) < 6 { return }
+        requestChat()
     }
 
     private func pollState() {
@@ -250,6 +263,8 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                            selectedSpaceId: selectedSpaceId, dialogOpen: true,
                            error: snapshot.error)
         let json = Logic.encodeJSON(dto)
+        if json == lastStateJSON { return }
+        lastStateJSON = json
         evaluate("if (window.applyState) window.applyState(\(json));")
     }
 
@@ -271,6 +286,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             chatDirty = true
             return
         }
+        lastChatFetchAt = Date()
         chatBusy = true
         chatGeneration += 1
         let generation = chatGeneration
@@ -391,6 +407,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let json = Logic.encodeJSON(dto)
             DispatchQueue.main.async {
                 self.evaluate("if (window.onSendResult) window.onSendResult(\(json));")
+                self.requestChat()
             }
         }
     }
@@ -425,6 +442,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let json = Logic.encodeJSON(dto)
             DispatchQueue.main.async {
                 self.evaluate("if (window.onAnswerResult) window.onAnswerResult(\(json));")
+                self.requestChat()
             }
         }
     }
@@ -442,6 +460,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             guard let id = body["id"] as? String else { return }
             if id != selectedSpaceId {
                 selectedSpaceId = id
+                lastChatStatus = nil
                 chatGeneration += 1
                 lastChat = nil
                 lastChatJSON = nil

@@ -676,10 +676,16 @@
     updateMinimapActive();
   }
 
+  let lastHeaderKey = null;
   function renderHeader() {
+    const space = selectedSpace();
+    const headerKey = (space
+      ? [space.id, space.name, space.machine, space.terminal, space.status, space.agents ? space.agents.length : 0].join('|')
+      : 'none') + '||' + ((state && state.error) || '');
+    if (headerKey === lastHeaderKey) return;
+    lastHeaderKey = headerKey;
     const nameEl = document.getElementById('chat-name');
     const subEl = document.getElementById('chat-sub');
-    const space = selectedSpace();
     if (!space) {
       nameEl.textContent = state && state.error ? '读不到 Herdr' : '选择工作区';
       subEl.textContent = '';
@@ -1539,7 +1545,15 @@
   });
 
   messagesEl.addEventListener('pointerdown', () => { pointerDown = true; });
-  messagesEl.addEventListener('scroll', updateMinimapActive, { passive: true });
+  let minimapFrame = 0;
+  const scheduleMinimapActive = () => {
+    if (minimapFrame) return;
+    minimapFrame = requestAnimationFrame(() => {
+      minimapFrame = 0;
+      updateMinimapActive();
+    });
+  };
+  messagesEl.addEventListener('scroll', scheduleMinimapActive, { passive: true });
   if (window.ResizeObserver) {
     new ResizeObserver(() => updateMinimap()).observe(messagesEl);
   }
