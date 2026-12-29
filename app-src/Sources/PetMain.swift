@@ -27,16 +27,33 @@ final class PetView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    func setFrameImage(_ name: String) {
-        if let cached = frameCache[name] {
-            imageLayer.contents = cached
-            return
-        }
+    private func frameImage(_ name: String) -> CGImage? {
+        if let cached = frameCache[name] { return cached }
         guard let url = appResourcesURL()?.appendingPathComponent("pet/\(name).png"),
               let image = NSImage(contentsOf: url),
-              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+              let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         frameCache[name] = cg
-        imageLayer.contents = cg
+        return cg
+    }
+
+    func setFrameImage(_ name: String) {
+        if let cg = frameImage(name) { imageLayer.contents = cg }
+    }
+
+    // 序列帧交给 Core Animation 按帧时间轴播，避免 Timer 抖动造成卡顿。
+    func playSprite(_ frames: [String], fps: Double) {
+        let images = frames.compactMap { frameImage($0) }
+        guard let first = images.first else { return }
+        imageLayer.removeAnimation(forKey: "spriteAnim")
+        imageLayer.contents = first
+        guard images.count > 1 else { return }
+        let animation = CAKeyframeAnimation(keyPath: "contents")
+        animation.values = images
+        animation.calculationMode = .discrete
+        animation.duration = Double(images.count) / fps
+        animation.repeatCount = .infinity
+        animation.isRemovedOnCompletion = false
+        imageLayer.add(animation, forKey: "spriteAnim")
     }
 
     func playAnimation(_ animation: CAAnimation?) {
@@ -101,7 +118,12 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
     private var petBlinkWorkItem: DispatchWorkItem?
     private var petCelebrateWorkItem: DispatchWorkItem?
     private var previousStatuses: [String: String] = [:]
-    private let pointFrames = ["point_N", "point_NE", "point_E", "point_SE", "point_S", "point_SW", "point_W", "point_NW"]
+    // Petdex code-default（codux）精灵表（8x9 格 192x208，逐状态帧数/时长与 petdex 一致）
+    private let workFrames = (1...6).map { "code_running_\($0)" }
+    private let sleepFrames = (1...6).map { "code_idle_\($0)" }
+    private let walkFrames = (1...6).map { "code_waiting_\($0)" }
+    private let dragFrames = (1...5).map { "code_jumping_\($0)" }
+    private let celebrateFrames = (1...4).map { "code_waving_\($0)" }
 
     private var lastState: StateSnapshot?
     private var floatingVisible = true
@@ -192,8 +214,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
             self.stopPetTimers()
             self.petCelebrateWorkItem?.cancel()
             self.petCelebrateWorkItem = nil
-            self.petView.setFrameImage("drag")
-            self.petView.playAnimation(nil)
+            self.petView.playSprite(self.dragFrames, fps: 5 / 0.84)
         }
         petView.onDragMove = { [weak self] dx, dy in
             guard let self = self else { return }
@@ -417,30 +438,9 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         petBlinkWorkItem = nil
     }
 
-    private func bobAnimation() -> CAAnimation {
-        petGroup([petKeyframe("transform.translation.y", values: [0, -3, 0], duration: 1.7)], duration: 1.7)
-    }
-
-    private func schedulePetBlink() {
-        petBlinkWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            guard self.petState == "idle", !self.petDragging else {
-                self.schedulePetBlink()
-                return
-            }
-            self.petView.setFrameImage("blink")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                guard let self = self else { return }
-                if self.petState == "idle" && !self.petDragging {
-                    self.petView.setFrameImage("idle")
-                    self.petView.playAnimation(self.bobAnimation())
-                }
-            }
-            self.schedulePetBlink()
-        }
-        petBlinkWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double.random(in: 2.6...5.2), execute: work)
+    private func playFrames(_ frames: [String], fps: Double) {
+        petView.playAnimation(nil)
+        petView.playSprite(frames, fps: fps)
     }
 
     private func applyPetState(working: Bool, blocked: Bool, force: Bool = false) {
@@ -455,28 +455,14 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         petCelebrateWorkItem = nil
         switch next {
         case "working":
-            var index = 0
-            petView.setFrameImage(pointFrames[0])
-            petView.playAnimation(petGroup([
-                petKeyframe("transform.translation.y", values: [0, -4, 0], duration: 0.95),
-                petKeyframe("transform.rotation.z", values: [-0.026, 0.026, -0.026], duration: 0.95),
-            ], duration: 0.95))
-            let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] _ in
-                guard let self = self, !self.petDragging else { return }
-                index = (index + 1) % self.pointFrames.count
-                self.petView.setFrameImage(self.pointFrames[index])
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            petFrameTimer = timer
+            // 运行中：Orb 敲代码（Running）
+            playFrames(workFrames, fps: 6 / 0.82)
         case "blocked":
-            petView.setFrameImage("react")
-            petView.playAnimation(petGroup([
-                petKeyframe("transform.rotation.z", values: [-0.087, 0.087, -0.087], duration: 0.8),
-            ], duration: 0.8))
+            // 等待确认：Orb 等待（Waiting）
+            playFrames(walkFrames, fps: 6 / 1.01)
         default:
-            petView.setFrameImage("idle")
-            petView.playAnimation(bobAnimation())
-            schedulePetBlink()
+            // 空闲：Orb 待机（Idle）
+            playFrames(sleepFrames, fps: 6 / 1.10)
         }
     }
 
@@ -485,7 +471,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         stopPetTimers()
         petCelebrateWorkItem?.cancel()
         petState = "celebrate"
-        petView.setFrameImage("react")
+        playFrames(celebrateFrames, fps: 4 / 0.70)
         petView.playAnimation(petGroup([
             petKeyframe("transform.translation.y", values: [0, -12, 0], duration: 0.45, repeatCount: 2),
         ], duration: 0.45, repeatCount: 2))

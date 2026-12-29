@@ -99,6 +99,9 @@ final class Backend {
     }
     private var remoteCache: [String: RemoteCacheEntry] = [:]
     private var localCache: [String: LocalCacheEntry] = [:]
+    private var modelsCache: [String: [ModelOptionDTO]] = [:]
+    private var todoLocalCache: [String: (stamp: String, todo: TodoDTO)] = [:]
+    private var todoRemoteCache: [String: (fingerprint: String, todo: TodoDTO)] = [:]
 
     private func remoteParserScript() -> String {
         if let url = appResourcesURL()?.appendingPathComponent("parse_session.js"),
@@ -148,14 +151,82 @@ final class Backend {
         return cwd
     }
 
+    private func modelsFor(machine: String?) -> [ModelOptionDTO] {
+        let key = (machine?.isEmpty ?? true) ? "local" : (machine ?? "local")
+        if let cached = modelsCache[key] { return cached }
+        var data: Data?
+        if key == "local" {
+            data = try? Data(contentsOf: home.appendingPathComponent(".pi/agent/models.json"))
+        } else {
+            let result = runProcess(hc, ["exec", "--on", key, "cat ~/.pi/agent/models.json"], timeout: 8)
+            if result.code == 0 { data = result.out }
+        }
+        let options = data.map { Logic.parseModelOptions($0) } ?? []
+        modelsCache[key] = options
+        return options
+    }
+
+    // 往上找三层 .brain/todo.md；本地按修改时间缓存，远程随会话指纹刷新。
+    private func loadTodo(cwd: String, machine: String?, fingerprint: String) -> TodoDTO {
+        let trimmed = cwd.hasSuffix("/") && cwd.count > 1 ? String(cwd.dropLast()) : cwd
+        guard !trimmed.isEmpty else { return TodoDTO(file: "", items: [], doneCount: 0, error: nil) }
+        if let machine = machine, !machine.isEmpty {
+            let key = "\(machine)|\(trimmed)"
+            if let cached = todoRemoteCache[key], cached.fingerprint == fingerprint { return cached.todo }
+            let script = "d=\(shellQuote(trimmed)); for i in 1 2 3; do f=\"$d/.brain/todo.md\"; "
+                + "if [ -f \"$f\" ]; then echo \"FILE $f\"; cat \"$f\"; exit 0; fi; d=$(dirname \"$d\"); done; echo NOFILE"
+            let result = runProcess(hc, ["exec", "--on", machine, script], timeout: 8)
+            guard result.code == 0 else { return TodoDTO(file: "", items: [], doneCount: 0, error: nil) }
+            let output = String(decoding: result.out, as: UTF8.self)
+            guard output.hasPrefix("FILE ") else { return TodoDTO(file: "", items: [], doneCount: 0, error: nil) }
+            let lines = output.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            let path = String(lines[0].dropFirst(5))
+            let body = lines.count > 1 ? String(lines[1]) : ""
+            let items = Logic.parseTodo(body)
+            let todo = TodoDTO(file: path, items: items, doneCount: items.filter { $0.state == "done" }.count, error: nil)
+            todoRemoteCache[key] = (fingerprint, todo)
+            return todo
+        }
+        var dir = URL(fileURLWithPath: trimmed)
+        for _ in 0..<3 {
+            let candidate = dir.appendingPathComponent(".brain/todo.md")
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                let attrs = try? candidate.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                let stamp = "\(attrs?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(attrs?.fileSize ?? 0)"
+                if let cached = todoLocalCache[candidate.path], cached.stamp == stamp { return cached.todo }
+                let body = (try? String(contentsOf: candidate, encoding: .utf8)) ?? ""
+                let items = Logic.parseTodo(body)
+                let todo = TodoDTO(file: candidate.path, items: items, doneCount: items.filter { $0.state == "done" }.count, error: nil)
+                todoLocalCache[candidate.path] = (stamp, todo)
+                return todo
+            }
+            let parent = dir.deletingLastPathComponent()
+            if parent.path == dir.path { break }
+            dir = parent
+        }
+        return TodoDTO(file: "", items: [], doneCount: 0, error: nil)
+    }
+
+    private func chatDTO(spaceId: String, terminal: String, status: String?, session: PiSessionDTO, machine: String?) -> ChatDTO {
+        ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
+                messages: session.messages, questionnaires: session.questionnaires, error: nil,
+                model: session.model, modelProvider: session.modelProvider, thinking: session.thinking,
+                models: modelsFor(machine: machine))
+    }
+
     func loadChat(spaceId: String, terminal: String, cwd: String, machine: String?, status: String?) -> ChatDTO {
         let effectiveCwd = foregroundCwd(terminal: terminal, fallback: cwd)
         let slug = Logic.piSlug(forCwd: effectiveCwd)
+        var dto: ChatDTO
         if let machine = machine, !machine.isEmpty {
-            return loadRemoteChat(spaceId: spaceId, terminal: terminal, slug: slug,
-                                  machine: machine, status: status)
+            dto = loadRemoteChat(spaceId: spaceId, terminal: terminal, slug: slug,
+                                 machine: machine, status: status)
+        } else {
+            dto = loadLocalChat(spaceId: spaceId, terminal: terminal, slug: slug, status: status)
         }
-        return loadLocalChat(spaceId: spaceId, terminal: terminal, slug: slug, status: status)
+        let fingerprint = dto.messages.suffix(2).map { "\($0.id)|\($0.ts)" }.joined(separator: ",")
+        dto.todo = loadTodo(cwd: effectiveCwd, machine: machine, fingerprint: fingerprint)
+        return dto
     }
 
     private func loadLocalChat(spaceId: String, terminal: String, slug: String, status: String?) -> ChatDTO {
@@ -175,14 +246,12 @@ final class Backend {
             let attrs = try? latest.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
             let stamp = "\(latest.path)|\(attrs?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(attrs?.fileSize ?? 0)"
             if let cached = localCache[slug], cached.stamp == stamp {
-                return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
-                               messages: cached.session.messages, questionnaires: cached.session.questionnaires, error: nil)
+                return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: cached.session, machine: nil)
             }
             let data = try Data(contentsOf: latest)
             let session = Logic.parsePiSession(data)
             localCache[slug] = LocalCacheEntry(stamp: stamp, session: session)
-            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
-                           messages: session.messages, questionnaires: session.questionnaires, error: nil)
+            return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: nil)
         } catch {
             return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
                            error: "读会话失败：\(error.localizedDescription)")
@@ -214,9 +283,7 @@ final class Backend {
         let path = String(output[output.index(after: spaceIndex)...])
         let cacheKey = "\(machine)|\(path)"
         if let cached = remoteCache[cacheKey], cached.sig == sig {
-            return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
-                           messages: cached.session.messages,
-                           questionnaires: cached.session.questionnaires, error: nil)
+            return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: cached.session, machine: machine)
         }
         let script = remoteParserScript()
         guard !script.isEmpty else {
@@ -232,8 +299,7 @@ final class Backend {
         let session = (try? JSONDecoder().decode(PiSessionDTO.self, from: nodeResult.out))
             ?? PiSessionDTO(messages: [], questionnaires: [])
         remoteCache[cacheKey] = RemoteCacheEntry(sig: sig, session: session)
-        return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
-                       messages: session.messages, questionnaires: session.questionnaires, error: nil)
+        return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: machine)
     }
 }
 

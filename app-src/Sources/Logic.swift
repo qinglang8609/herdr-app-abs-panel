@@ -26,10 +26,28 @@ struct StateDTO: Codable {
     let error: String?
 }
 
+struct ToolCallDTO: Codable, Equatable {
+    let id: String
+    let name: String
+    let summary: String
+    let state: String
+    let detail: String
+    let output: String
+}
+
+struct ChatBlockDTO: Codable, Equatable {
+    let type: String
+    let text: String?
+    let tool: ToolCallDTO?
+}
+
 struct ChatMessageDTO: Codable, Equatable {
+    let id: String
     let role: String
     let text: String
-    let tools: [String]
+    let blocks: [ChatBlockDTO]
+    let ts: Int
+    let kind: String?
 }
 
 struct QuestionOptionDTO: Codable, Equatable {
@@ -50,9 +68,33 @@ struct QuestionnaireDTO: Codable, Equatable {
     let questions: [QuestionDTO]
 }
 
+struct ModelOptionDTO: Codable, Equatable {
+    let provider: String
+    let id: String
+    let name: String
+    let levels: [String]
+}
+
+struct TodoItemDTO: Codable, Equatable {
+    let state: String
+    let title: String
+    let note: String
+    let children: [TodoItemDTO]
+}
+
+struct TodoDTO: Codable {
+    let file: String
+    let items: [TodoItemDTO]
+    let doneCount: Int
+    let error: String?
+}
+
 struct PiSessionDTO: Codable {
     let messages: [ChatMessageDTO]
     let questionnaires: [QuestionnaireDTO]
+    var model: String? = nil
+    var modelProvider: String? = nil
+    var thinking: String? = nil
 }
 
 struct ChatDTO: Codable {
@@ -62,6 +104,11 @@ struct ChatDTO: Codable {
     let messages: [ChatMessageDTO]
     let questionnaires: [QuestionnaireDTO]
     let error: String?
+    var model: String? = nil
+    var modelProvider: String? = nil
+    var thinking: String? = nil
+    var models: [ModelOptionDTO] = []
+    var todo: TodoDTO? = nil
 }
 
 struct SendResultDTO: Codable {
@@ -180,48 +227,287 @@ enum Logic {
         return "--" + trimmed.replacingOccurrences(of: "/", with: "-") + "--"
     }
 
-    static func parsePiMessages(_ data: Data, limit: Int = 40) -> [ChatMessageDTO] {
+    static func parsePiMessages(_ data: Data, limit: Int = 80) -> [ChatMessageDTO] {
         parsePiSession(data, limit: limit).messages
     }
 
-    static func parsePiSession(_ data: Data, limit: Int = 40) -> PiSessionDTO {
-        var messages: [ChatMessageDTO] = []
-        var calls: [QuestionnaireDTO] = []
-        var answered = Set<String>()
-        let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
-        for rawLine in lines {
-            let head = String(decoding: rawLine.prefix(500), as: UTF8.self)
-            let isUserOrAssistant = head.contains("\"role\":\"user\"") || head.contains("\"role\":\"assistant\"")
-            let isQuestionResult = head.contains("\"role\":\"toolResult\"") && head.contains("\"toolName\":\"ask_user_question\"")
-            if !isUserOrAssistant && !isQuestionResult { continue }
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(rawLine)) as? [String: Any] else { continue }
-            guard (obj["type"] as? String) == "message",
-                  let message = obj["message"] as? [String: Any] else { continue }
-            let role = message["role"] as? String ?? ""
-            if role == "toolResult" {
-                if (message["toolName"] as? String) == "ask_user_question",
-                   let toolCallId = message["toolCallId"] as? String {
-                    answered.insert(toolCallId)
+    // 工具胶囊上的一句话摘要：优先命令、路径、查询词，取任意字符串兜底，压成一行截断。
+    static func toolSummary(_ arguments: [String: Any]?) -> String {
+        guard let arguments = arguments else { return "" }
+        var value: String?
+        for key in ["command", "path", "queries", "query", "url", "pattern", "tool", "text"] {
+            if let raw = arguments[key] as? String, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                value = raw
+                break
+            }
+            if let list = arguments[key] as? [Any] {
+                let joined = list.compactMap { $0 as? String }.joined(separator: " ")
+                if !joined.isEmpty { value = joined; break }
+            }
+        }
+        if value == nil {
+            for key in arguments.keys.sorted() {
+                if let raw = arguments[key] as? String, !raw.isEmpty { value = raw; break }
+            }
+        }
+        guard let raw = value else { return "" }
+        let oneLine = raw.split(whereSeparator: { $0.isNewline || $0 == "\t" }).joined(separator: " ")
+        return oneLine.count > 64 ? String(oneLine.prefix(64)) + "…" : oneLine
+    }
+
+    static func clip(_ text: String, _ limit: Int) -> String {
+        text.count > limit ? String(text.prefix(limit)) + "…" : text
+    }
+
+    // 展开工具行时展示的输入：单个字符串参数直接给原值（命令/路径），多参数给排好序的 JSON。
+    static func toolDetail(_ arguments: [String: Any]?) -> String {
+        guard let arguments = arguments, !arguments.isEmpty else { return "" }
+        if arguments.count == 1, let only = arguments.values.first as? String { return clip(only, 1200) }
+        if let data = try? JSONSerialization.data(withJSONObject: arguments, options: [.prettyPrinted, .sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            return clip(text, 1200)
+        }
+        return ""
+    }
+
+    static let thinkingLevelOrder = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+    // abs todo.md：`- [记号] [日期] [标题] [[作者]] 描述 [会话id]`，缩进行是子项。
+    static func parseTodo(_ text: String) -> [TodoItemDTO] {
+        func stateOf(_ mark: String) -> String {
+            switch mark.lowercased() {
+            case "x": return "done"
+            case "-": return "stuck"
+            case "+": return "discuss"
+            case "~": return "shelved"
+            default: return "doing"
+            }
+        }
+        func split(_ raw: String) -> (title: String, note: String) {
+            var rest = raw.trimmingCharacters(in: .whitespaces)
+            var title = ""
+            while rest.hasPrefix("[") {
+                let isAuthor = rest.hasPrefix("[[")
+                let close = isAuthor ? "]]" : "]"
+                guard let range = rest.range(of: close) else { break }
+                let inner = String(rest[rest.index(rest.startIndex, offsetBy: isAuthor ? 2 : 1)..<range.lowerBound])
+                rest = String(rest[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                let isDate = inner.range(of: "^\\d{4}-\\d{2}-\\d{2}", options: .regularExpression) != nil
+                let isSession = inner.range(of: "^[0-9a-f]{8}-[0-9a-f]{2,}$", options: .regularExpression) != nil
+                if isAuthor || isDate || isSession { continue }
+                if title.isEmpty { title = inner }
+            }
+            var note = rest.trimmingCharacters(in: .whitespaces)
+            while let first = note.first, "—:：-".contains(first) {
+                note.removeFirst()
+                note = note.trimmingCharacters(in: .whitespaces)
+            }
+            if let r = note.range(of: "\\s*\\[[0-9a-f]{8}-[0-9a-f]{2,}\\]\\s*$", options: .regularExpression) {
+                note.removeSubrange(r)
+            }
+            if title.isEmpty {
+                title = note
+                note = ""
+            }
+            return (title, note)
+        }
+        var items: [TodoItemDTO] = []
+        var current: TodoItemDTO?
+        var children: [TodoItemDTO] = []
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = String(raw)
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let indent = line.prefix(while: { $0 == " " || $0 == "\t" }).count
+            guard trimmed.hasPrefix("- ["), trimmed.count > 6 else { continue }
+            let mark = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 3)])
+            let afterBracket = trimmed.dropFirst(5)
+            let body = afterBracket.trimmingCharacters(in: .whitespaces)
+            let parts = split(body)
+            let item = TodoItemDTO(state: stateOf(mark), title: parts.title, note: parts.note, children: [])
+            if indent > 0 {
+                if let cur = current {
+                    children.append(item)
+                    current = TodoItemDTO(state: cur.state, title: cur.title, note: cur.note, children: children)
                 }
                 continue
             }
+            if let cur = current {
+                items.append(TodoItemDTO(state: cur.state, title: cur.title, note: cur.note, children: children))
+            }
+            current = item
+            children = []
+        }
+        if let cur = current {
+            items.append(TodoItemDTO(state: cur.state, title: cur.title, note: cur.note, children: children))
+        }
+        return items
+    }
+
+    static func parseModelOptions(_ data: Data) -> [ModelOptionDTO] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let providers = root["providers"] as? [String: Any] else { return [] }
+        var out: [ModelOptionDTO] = []
+        for provider in providers.keys.sorted() {
+            guard let config = providers[provider] as? [String: Any],
+                  let models = config["models"] as? [[String: Any]] else { continue }
+            for model in models {
+                guard let id = model["id"] as? String, !id.isEmpty else { continue }
+                let name = (model["name"] as? String) ?? id
+                let map = model["thinkingLevelMap"] as? [String: Any] ?? [:]
+                let levels = map.keys.sorted {
+                    (thinkingLevelOrder.firstIndex(of: $0) ?? 99) < (thinkingLevelOrder.firstIndex(of: $1) ?? 99)
+                }
+                out.append(ModelOptionDTO(provider: provider, id: id, name: name,
+                                          levels: levels.isEmpty ? thinkingLevelOrder : levels))
+            }
+        }
+        return out
+    }
+
+    static func contentText(_ content: Any?) -> String {
+        if let text = content as? String { return text }
+        guard let parts = content as? [[String: Any]] else { return "" }
+        return parts.compactMap { ($0["type"] as? String) == "text" ? ($0["text"] as? String) : nil }
+            .joined(separator: "\n")
+    }
+
+    static func parsePiSession(_ data: Data, limit: Int = 80) -> PiSessionDTO {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoPlain = ISO8601DateFormatter()
+        func stamp(_ entry: [String: Any]) -> Int {
+            let raw = entry["timestamp"] as? String ?? ""
+            let date = iso.date(from: raw) ?? isoPlain.date(from: raw)
+            return Int((date?.timeIntervalSince1970 ?? 0) * 1000)
+        }
+        var entries: [[String: Any]] = []
+        let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
+        for rawLine in lines {
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(rawLine)) as? [String: Any] else { continue }
+            if (obj["type"] as? String) == "session" { continue }
+            entries.append(obj)
+        }
+        // 与 TUI 一致：从最后一条沿 parentId 走回根，只取当前活动分支（/tree 留下的旧分支不显示）。
+        var byId: [String: [String: Any]] = [:]
+        for entry in entries {
+            if let id = entry["id"] as? String { byId[id] = entry }
+        }
+        var path = entries
+        if let last = entries.last, let lastId = last["id"] as? String, byId[lastId] != nil {
+            var chain: [[String: Any]] = []
+            var current: [String: Any]? = byId[lastId]
+            while let node = current {
+                chain.append(node)
+                if let parentId = node["parentId"] as? String, let parent = byId[parentId] {
+                    current = parent
+                } else {
+                    current = nil
+                }
+            }
+            // 旧版本无 parentId 的线性文件：保留原顺序。
+            if chain.count > 1 || entries.count == 1 { path = chain.reversed() }
+        }
+        // 压缩：最新的 compaction 取代它之前被摘要的条目，摘要排在最前，与 TUI 渲染一致。
+        var visible = path
+        var compactionEntry: [String: Any]?
+        for entry in path where (entry["type"] as? String) == "compaction" { compactionEntry = entry }
+        if let compaction = compactionEntry,
+           let idx = path.firstIndex(where: { ($0["id"] as? String) == (compaction["id"] as? String) }) {
+            let firstKept = compaction["firstKeptEntryId"] as? String
+            var kept: [[String: Any]] = []
+            var foundFirst = false
+            for i in 0..<idx {
+                let entry = path[i]
+                if let firstKept = firstKept, (entry["id"] as? String) == firstKept { foundFirst = true }
+                let isSystem = (entry["type"] as? String) == "message"
+                    && ((entry["message"] as? [String: Any])?["role"] as? String) == "system"
+                if foundFirst && !isSystem { kept.append(entry) }
+            }
+            visible = [compaction] + kept + Array(path[(idx + 1)...])
+        }
+        var results: [String: (state: String, output: String)] = [:]
+        var answered = Set<String>()
+        for entry in visible {
+            guard (entry["type"] as? String) == "message",
+                  let message = entry["message"] as? [String: Any],
+                  (message["role"] as? String) == "toolResult",
+                  let toolCallId = message["toolCallId"] as? String else { continue }
+            let state = ((message["isError"] as? Bool) ?? false) ? "error" : "done"
+            results[toolCallId] = (state, clip(contentText(message["content"]), 2500))
+            if (message["toolName"] as? String) == "ask_user_question" { answered.insert(toolCallId) }
+        }
+        var messages: [ChatMessageDTO] = []
+        var calls: [QuestionnaireDTO] = []
+        var currentModel: String?
+        var currentProvider: String?
+        var currentThinking: String?
+        for entry in visible {
+            let ts = stamp(entry)
+            let type = entry["type"] as? String ?? ""
+            let entryId = entry["id"] as? String ?? ""
+            if type == "model_change" {
+                if let model = entry["modelId"] as? String, !model.isEmpty { currentModel = model }
+                if let provider = entry["provider"] as? String, !provider.isEmpty { currentProvider = provider }
+                continue
+            }
+            if type == "thinking_level_change" {
+                if let level = entry["thinkingLevel"] as? String, !level.isEmpty { currentThinking = level }
+                continue
+            }
+            if type == "compaction" || type == "branch_summary" {
+                let summary = (entry["summary"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !summary.isEmpty {
+                    messages.append(ChatMessageDTO(id: entryId, role: "note", text: clip(summary, 4000),
+                                                   blocks: [], ts: ts, kind: type == "compaction" ? "compaction" : "branch"))
+                }
+                continue
+            }
+            if type == "custom_message" {
+                if let display = entry["display"] as? Bool, display == false { continue }
+                let text = contentText(entry["content"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    messages.append(ChatMessageDTO(id: entryId, role: "note", text: clip(text, 2000),
+                                                   blocks: [], ts: ts, kind: "custom"))
+                }
+                continue
+            }
+            guard type == "message", let message = entry["message"] as? [String: Any] else { continue }
+            let role = message["role"] as? String ?? ""
             guard role == "user" || role == "assistant" else { continue }
             var texts: [String] = []
-            var tools: [String] = []
+            var blocks: [ChatBlockDTO] = []
             if let content = message["content"] as? String {
-                if !content.isEmpty { texts.append(content) }
+                if !content.isEmpty {
+                    texts.append(content)
+                    blocks.append(ChatBlockDTO(type: "text", text: content, tool: nil))
+                }
             } else if let parts = message["content"] as? [[String: Any]] {
                 for part in parts {
-                    let type = part["type"] as? String ?? ""
-                    if type == "text", let text = part["text"] as? String,
+                    let partType = part["type"] as? String ?? ""
+                    if partType == "text", let text = part["text"] as? String,
                        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         texts.append(text)
-                    } else if role == "assistant" && type == "toolCall",
+                        blocks.append(ChatBlockDTO(type: "text", text: text, tool: nil))
+                    } else if role == "assistant" && partType == "thinking" {
+                        let think = ((part["thinking"] as? String) ?? (part["text"] as? String) ?? "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !think.isEmpty {
+                            blocks.append(ChatBlockDTO(type: "thinking", text: clip(think, 3500), tool: nil))
+                        }
+                    } else if role == "assistant" && partType == "toolCall",
                               let name = part["name"] as? String, !name.isEmpty {
-                        if !tools.contains(name) { tools.append(name) }
+                        let toolCallId = part["id"] as? String ?? ""
+                        let arguments = part["arguments"] as? [String: Any]
+                        let result = results[toolCallId]
+                        let tool = ToolCallDTO(id: toolCallId, name: name,
+                                               summary: toolSummary(arguments),
+                                               state: result?.state ?? "pending",
+                                               detail: toolDetail(arguments),
+                                               output: result?.output ?? "")
+                        blocks.append(ChatBlockDTO(type: "tool", text: nil, tool: tool))
                         if name == "ask_user_question",
                            let toolCallId = part["id"] as? String,
-                           let arguments = part["arguments"] as? [String: Any],
+                           let arguments = arguments,
                            let rawQuestions = arguments["questions"] as? [[String: Any]] {
                             let questions: [QuestionDTO] = rawQuestions.map { raw in
                                 let options: [QuestionOptionDTO] = (raw["options"] as? [[String: Any]] ?? []).map { option in
@@ -240,14 +526,21 @@ enum Logic {
                 }
             }
             let text = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { continue }
-            messages.append(ChatMessageDTO(role: role, text: text, tools: tools))
+            // hc 的终端提示（如「t104 hctest exited」）以不带属性的 <hc> 开头，不算人的消息。
+            if role == "user" && text.hasPrefix("<hc>") { continue }
+            if role == "user" {
+                if text.isEmpty { continue }
+                messages.append(ChatMessageDTO(id: entryId, role: "user", text: text, blocks: blocks, ts: ts, kind: nil))
+            } else if !blocks.isEmpty {
+                messages.append(ChatMessageDTO(id: entryId, role: "assistant", text: text, blocks: blocks, ts: ts, kind: nil))
+            }
         }
         if messages.count > limit {
             messages = Array(messages.suffix(limit))
         }
         let pending = calls.filter { !answered.contains($0.toolCallId) }
-        return PiSessionDTO(messages: messages, questionnaires: pending)
+        return PiSessionDTO(messages: messages, questionnaires: pending,
+                            model: currentModel, modelProvider: currentProvider, thinking: currentThinking)
     }
 
     static func answerSteps(terminal: String, answers: [[String: Any]], questions: [[String: Any]], cancel: Bool) -> (steps: [[String]], error: String?) {
@@ -317,16 +610,25 @@ enum Logic {
         } catch {}
 
         let pi = """
-        {"type":"message","message":{"role":"user","content":[{"type":"text","text":"你好"}]}}
-        {"type":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"隐藏"},{"type":"toolCall","name":"bash"},{"type":"text","text":"好的"}]}}
-        {"type":"message","message":{"role":"toolResult","content":[{"type":"text","text":"大输出"}]}}
-        {"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"read"}]}}
+        {"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"你好"}]}}
+        {"type":"message","id":"m2","message":{"role":"assistant","content":[{"type":"thinking","thinking":"想一下"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"ls -la"}},{"type":"text","text":"好的"}]}}
+        {"type":"message","id":"m3","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","isError":false,"content":[{"type":"text","text":"大输出"}]}}
+        {"type":"message","id":"m4","message":{"role":"assistant","content":[{"type":"toolCall","id":"c2","name":"read","arguments":{"path":"/tmp/a.txt"}}]}}
+        {"type":"message","id":"m5","message":{"role":"toolResult","toolCallId":"c2","toolName":"read","isError":true,"content":[{"type":"text","text":"失败"}]}}
+        {"type":"message","id":"m6","message":{"role":"assistant","content":[{"type":"toolCall","id":"c3","name":"ctx_execute","arguments":{"language":"shell","code":"ls"}}]}}
         not json
         """
         let messages = parsePiMessages(Data(pi.utf8))
-        check(messages.count == 2, "keeps only messages with text")
-        check(messages[0].role == "user" && messages[0].text == "你好", "user text")
-        check(messages[1].role == "assistant" && messages[1].text == "好的" && messages[1].tools == ["bash"], "assistant text and tool")
+        check(messages.count == 4, "keeps thinking and tool-only messages")
+        check(messages[0].id == "m1" && messages[0].role == "user" && messages[0].text == "你好", "user text")
+        check(messages[1].text == "好的", "assistant joined text")
+        check(messages[1].blocks.map(\.type) == ["thinking", "tool", "text"], "assistant blocks keep content order")
+        check(messages[1].blocks.first?.text == "想一下", "thinking block text")
+        let toolBlock = messages[1].blocks.compactMap(\.tool).first
+        check(toolBlock?.name == "bash" && toolBlock?.summary == "ls -la" && toolBlock?.state == "done" && toolBlock?.detail == "ls -la" && toolBlock?.output == "大输出", "tool call summary, detail, output and done state")
+        let tool2 = messages[2].blocks.compactMap(\.tool).first
+        check(tool2?.summary == "/tmp/a.txt" && tool2?.state == "error" && tool2?.output == "失败", "tool call error state")
+        check(messages[3].blocks.compactMap(\.tool).first?.state == "pending", "tool call pending state")
         check(parsePiMessages(Data("x\n".utf8)).isEmpty, "skips broken lines")
 
         let questionCall = "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"call_1\",\"name\":\"ask_user_question\",\"arguments\":{\"questions\":[{\"header\":\"模式\",\"question\":\"选哪个？\",\"multiSelect\":false,\"options\":[{\"label\":\"A\",\"description\":\"甲\"},{\"label\":\"B\",\"description\":\"乙\"}]}]}}]}}"
@@ -338,6 +640,51 @@ enum Logic {
         check(openSession.questionnaires.first?.questions.first?.options.count == 2, "question options")
         let closedSession = parsePiSession(Data((questionCall + "\n" + questionResult + "\n").utf8))
         check(closedSession.questionnaires.isEmpty, "answered questionnaire cleared")
+
+        let meta = """
+        {"type":"model_change","provider":"agent2api","modelId":"M1"}
+        {"type":"thinking_level_change","thinkingLevel":"high"}
+        """
+        let metaSession = parsePiSession(Data(meta.utf8))
+        check(metaSession.model == "M1" && metaSession.modelProvider == "agent2api" && metaSession.thinking == "high", "model and thinking metadata")
+
+        let todoText = """
+        # 📋 Todo Board
+
+        - [ ] [2026-12-29 14:32] [浮窗嵌套折叠工具组] [[fanchao]] （执行命令） — 过程组内连续多个工具调用收成一行 [01a2c05d-d3bf-70]
+        - [x] [2026-12-22 16:05] [winc-open-launch] [[fanchao]] 修 herdr exec 超时 [01a29cc8-98fb-71]
+          - [x] [2026-11-26 11:09] [子项标题] [[fanchao]] 子项描述 [01a212c7-2698-75]
+        - [-] [2026-12-20 11:35] [api-panel-cache] [[fanchao]] 刷新空白
+        """
+        let todo = parseTodo(todoText)
+        check(todo.count == 3, "todo items")
+        check(todo[0].state == "doing" && todo[0].title == "浮窗嵌套折叠工具组" && todo[0].note.contains("过程组内连续多个工具调用"), "todo doing item")
+        check(todo[1].state == "done" && todo[1].title == "winc-open-launch" && todo[1].children.count == 1 && todo[1].children[0].title == "子项标题", "todo done item with child")
+        check(todo[2].state == "stuck" && todo[2].title == "api-panel-cache", "todo stuck item")
+
+        // 活动分支：a1 的两个子分支只显示最后一条（b2），旧分支 b1 不出现。
+        let branch = """
+        {"type":"message","id":"a1","parentId":null,"timestamp":"2024-12-03T14:00:00.000Z","message":{"role":"user","content":"问"}}
+        {"type":"message","id":"b1","parentId":"a1","timestamp":"2024-12-03T14:00:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"旧分支"}]}}
+        {"type":"message","id":"b2","parentId":"a1","timestamp":"2024-12-03T14:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"新分支"}]}}
+        """
+        let branchMessages = parsePiMessages(Data(branch.utf8))
+        check(branchMessages.count == 2, "active branch only")
+        check(branchMessages.last?.text == "新分支", "branch picks the last leaf")
+
+        // 压缩：最新 compaction 取代之前被摘要的消息，摘要排在最前。
+        let compacted = """
+        {"type":"message","id":"c1","parentId":null,"timestamp":"2024-12-03T14:00:00.000Z","message":{"role":"user","content":"早先的话"}}
+        {"type":"message","id":"c2","parentId":"c1","timestamp":"2024-12-03T14:00:01.000Z","message":{"role":"assistant","content":[{"type":"text","text":"早先的回答"}]}}
+        {"type":"message","id":"c3","parentId":"c2","timestamp":"2024-12-03T14:00:02.000Z","message":{"role":"user","content":"保留的问题"}}
+        {"type":"compaction","id":"c4","parentId":"c3","timestamp":"2024-12-03T14:00:03.000Z","summary":"摘要是这样","firstKeptEntryId":"c3"}
+        {"type":"message","id":"c5","parentId":"c4","timestamp":"2024-12-03T14:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"新的回答"}]}}
+        """
+        let compactMessages = parsePiMessages(Data(compacted.utf8))
+        check(compactMessages.count == 3, "compaction drops summarized entries")
+        check(compactMessages[0].role == "note" && compactMessages[0].kind == "compaction" && compactMessages[0].text == "摘要是这样", "compaction summary first")
+        check(compactMessages[1].role == "user" && compactMessages[1].text == "保留的问题", "keeps entries from firstKeptEntryId")
+        check(compactMessages[2].role == "assistant" && compactMessages[2].text == "新的回答", "keeps entries after compaction")
 
         let stepOne = answerSteps(terminal: "t1",
                                   answers: [["questionIndex": 0, "optionIndexes": [1]]],

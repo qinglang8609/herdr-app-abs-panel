@@ -155,7 +155,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
         panel = DialogPanel(contentRect: target, styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
-        panel.level = .floating
+        panel.level = .normal
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -364,6 +364,17 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
     }
 
+    private func handleSlashCommand(terminal: String, command: String) {
+        guard !terminal.isEmpty, !command.isEmpty else { return }
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            _ = runProcess(self.backend.hc, ["send", terminal, command], timeout: 15)
+            DispatchQueue.main.async {
+                self.requestChat()
+            }
+        }
+    }
+
     private func handleSend(id: Int, terminal: String, text: String) {
         guard !terminal.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         workQueue.async { [weak self] in
@@ -476,6 +487,17 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let terminal = body["terminal"] as? String ?? ""
             let text = body["text"] as? String ?? ""
             handleSend(id: id, terminal: terminal, text: text)
+        case "setModel":
+            let terminal = body["terminal"] as? String ?? ""
+            let provider = body["provider"] as? String ?? ""
+            let id = body["id"] as? String ?? ""
+            guard !terminal.isEmpty, !id.isEmpty else { return }
+            handleSlashCommand(terminal: terminal, command: provider.isEmpty ? "/model \(id)" : "/model \(provider)/\(id)")
+        case "setThinking":
+            let terminal = body["terminal"] as? String ?? ""
+            let level = body["level"] as? String ?? ""
+            guard !terminal.isEmpty, !level.isEmpty else { return }
+            handleSlashCommand(terminal: terminal, command: "/thinking \(level)")
         default:
             break
         }

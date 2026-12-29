@@ -262,13 +262,24 @@
 
   const inputEl = document.getElementById('input');
   const inputWrap = document.getElementById('input-wrap');
-  const sendBtn = document.getElementById('send-btn');
   const messagesEl = document.getElementById('messages');
   const composerErrorEl = document.getElementById('composer-error');
   const workspaceBtn = document.getElementById('workspace-btn');
   const workspacePopover = document.getElementById('workspace-popover');
-  const wsDot = document.getElementById('ws-dot');
   const wsName = document.getElementById('ws-name');
+  const modelBtn = document.getElementById('model-btn');
+  const modelNameEl = document.getElementById('model-name');
+  const thinkingBtn = document.getElementById('thinking-btn');
+  const thinkingNameEl = document.getElementById('thinking-name');
+  const metaPopover = document.getElementById('meta-popover');
+  const metaTitleEl = document.getElementById('meta-title');
+  const metaOptionsEl = document.getElementById('meta-options');
+  const todoBtn = document.getElementById('todo-btn');
+  const todoCountEl = document.getElementById('todo-count');
+  const todoPopover = document.getElementById('todo-popover');
+  const todoListEl = document.getElementById('todo-list');
+  const minimapEl = document.getElementById('minimap');
+  const minimapPopover = document.getElementById('minimap-popover');
 
   let state = null;
   let chat = null;
@@ -284,6 +295,25 @@
   let pendingSend = null;
   let sendSeq = 0;
   let popoverOpen = false;
+  let metaOpen = null;
+  let todoOpen = false;
+  const groupToggles = new Map();
+  const itemToggles = new Map();
+  let pointerDown = false;
+  let pendingChatRender = false;
+  let renderedSpaceId = null;
+
+  // hc send 会给经 API 送进终端的消息包一层 <hc from="主机/ppid:123">…</hc>，气泡显示时剥掉。
+  function stripHcTag(text) {
+    const wrapped = /^\s*<hc\b[^>]*>([\s\S]*)<\/hc>\s*$/.exec(text);
+    return wrapped ? wrapped[1] : text;
+  }
+
+  function messageSelectionActive() {
+    const sel = window.getSelection();
+    return Boolean(sel && !sel.isCollapsed && messagesEl && sel.anchorNode && messagesEl.contains(sel.anchorNode));
+  }
+
   function makeDraggable(node, onRelease, ignoreButtons = true) {
     let drag = null;
     node.addEventListener('pointerdown', (event) => {
@@ -337,6 +367,8 @@
 
   function openPopover() {
     if (popoverOpen) return;
+    closeTodoPopover();
+    closeMetaPopover();
     popoverOpen = true;
     workspacePopover.hidden = false;
     workspaceBtn.setAttribute('aria-expanded', 'true');
@@ -352,6 +384,100 @@
     popoverOpen = false;
     workspacePopover.hidden = true;
     workspaceBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  const THINKING_LABEL = { off: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高' };
+  const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+  function currentChatObj() {
+    const space = selectedSpace();
+    return space && chat && chat.spaceId === space.id ? chat : null;
+  }
+
+  function closeMetaPopover() {
+    if (!metaOpen) return;
+    metaOpen = null;
+    metaPopover.hidden = true;
+    modelBtn.setAttribute('aria-expanded', 'false');
+    thinkingBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function matchedModel(c) {
+    const models = (c && c.models) || [];
+    if (!c || !c.model) return null;
+    return models.find((m) => m.id === c.model && (!c.modelProvider || m.provider === c.modelProvider))
+      || models.find((m) => m.id === c.model)
+      || null;
+  }
+
+  function renderMetaOptions() {
+    const c = currentChatObj();
+    const space = selectedSpace();
+    if (!c || !metaOpen || !space || !space.terminal) return;
+    metaOptionsEl.textContent = '';
+    if (metaOpen === 'model') {
+      metaTitleEl.textContent = '模型';
+      const models = c.models || [];
+      if (!models.length) {
+        metaOptionsEl.appendChild(el('div', 'meta-empty', '读不到模型列表'));
+        return;
+      }
+      for (const m of models) {
+        const current = m.id === c.model && (!c.modelProvider || m.provider === c.modelProvider);
+        const row = el('button', 'meta-option' + (current ? ' selected' : ''));
+        row.type = 'button';
+        row.appendChild(el('span', 'meta-option-name', m.name || m.id));
+        if (current) row.appendChild(el('span', 'meta-option-mark', '✓'));
+        row.addEventListener('click', () => {
+          closeMetaPopover();
+          if (!current) post({ type: 'setModel', terminal: space.terminal, provider: m.provider, id: m.id });
+        });
+        metaOptionsEl.appendChild(row);
+      }
+      return;
+    }
+    metaTitleEl.textContent = '思考强度';
+    const matched = matchedModel(c);
+    const levels = matched && matched.levels && matched.levels.length ? matched.levels : THINKING_LEVELS;
+    for (const level of levels) {
+      const current = c.thinking === level;
+      const row = el('button', 'meta-option' + (current ? ' selected' : ''));
+      row.type = 'button';
+      row.appendChild(el('span', 'meta-option-name', THINKING_LABEL[level] || level));
+      if (current) row.appendChild(el('span', 'meta-option-mark', '✓'));
+      row.addEventListener('click', () => {
+        closeMetaPopover();
+        if (!current) post({ type: 'setThinking', terminal: space.terminal, level });
+      });
+      metaOptionsEl.appendChild(row);
+    }
+  }
+
+  function renderMeta() {
+    const c = currentChatObj();
+    const space = selectedSpace();
+    const matched = matchedModel(c);
+    modelNameEl.textContent = (matched && matched.name) || (c && c.model) || '模型';
+    const level = c && c.thinking;
+    thinkingNameEl.textContent = level ? '思考 ' + (THINKING_LABEL[level] || level) : '思考';
+    const ready = Boolean(space && space.terminal && c);
+    modelBtn.disabled = !ready;
+    thinkingBtn.disabled = !ready;
+    if (metaOpen) renderMetaOptions();
+  }
+
+  function openMetaPopover(kind) {
+    if (metaOpen === kind) {
+      closeMetaPopover();
+      return;
+    }
+    closePopover();
+    closeTodoPopover();
+    metaOpen = kind;
+    metaPopover.hidden = false;
+    modelBtn.setAttribute('aria-expanded', kind === 'model' ? 'true' : 'false');
+    thinkingBtn.setAttribute('aria-expanded', kind === 'thinking' ? 'true' : 'false');
+    renderMetaOptions();
   }
 
   function autoGrow() {
@@ -374,7 +500,6 @@
     inputEl.placeholder = blocked
       ? (waiting ? '等待 pi 继续…' : '请先回答上方的问卷')
       : (ready ? '给这个工作区的 AI 发消息…' : '这个工作区没有运行中的 AI');
-    sendBtn.disabled = !ready || sending || !inputEl.value.trim();
   }
 
   function applyState(next) {
@@ -417,41 +542,162 @@
     }
     renderChat();
     updateComposer();
+    renderTodo();
+  }
+
+  function closeTodoPopover() {
+    if (!todoOpen) return;
+    todoOpen = false;
+    todoPopover.hidden = true;
+    todoBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function todoRowEl(item, child) {
+    const wrap = el('div', child ? 'todo-child' : 'todo-row');
+    const line = el('div', 'todo-line');
+    line.appendChild(el('span', 'todo-dot ' + (item.state || 'doing')));
+    line.appendChild(el('span', 'todo-title', item.title || '未命名'));
+    wrap.appendChild(line);
+    if (item.note) wrap.appendChild(el('div', 'todo-note', item.note));
+    for (const kid of item.children || []) {
+      if (kid && kid.state !== 'done') wrap.appendChild(todoRowEl(kid, true));
+    }
+    return wrap;
+  }
+
+  function renderTodoList() {
+    const c = currentChatObj();
+    todoListEl.textContent = '';
+    if (!c) {
+      todoListEl.appendChild(el('div', 'meta-empty', '还没有对话'));
+      return;
+    }
+    const items = (c.todo && c.todo.items) || [];
+    if (!items.length) {
+      todoListEl.appendChild(el('div', 'meta-empty', '这个工作区没有 .brain/todo.md'));
+      return;
+    }
+    const open = items.filter((item) => item.state !== 'done');
+    if (!open.length) todoListEl.appendChild(el('div', 'meta-empty', '没有未完成的待办'));
+    for (const item of open) todoListEl.appendChild(todoRowEl(item, false));
+    const doneCount = items.filter((item) => item.state === 'done').length;
+    if (doneCount) todoListEl.appendChild(el('div', 'todo-done-count', `已完成 ${doneCount} 条`));
+  }
+
+  function renderTodo() {
+    if (!todoBtn) return;
+    const c = currentChatObj();
+    const space = selectedSpace();
+    const items = (c && c.todo && c.todo.items) || [];
+    const openCount = items.filter((item) => item.state !== 'done').length;
+    todoCountEl.textContent = openCount ? String(openCount) : '';
+    todoBtn.title = openCount ? `待办（${openCount} 条未完成）` : '待办';
+    todoBtn.disabled = !space || !space.terminal || !c;
+    if (todoOpen) renderTodoList();
+  }
+
+  function hideMinimapPopover() {
+    if (minimapPopover) minimapPopover.hidden = true;
+  }
+
+  function showMinimapPopover(marker, text) {
+    if (!minimapPopover || !text) return;
+    minimapPopover.textContent = text;
+    minimapPopover.hidden = false;
+    const wrap = minimapPopover.parentElement;
+    const wrapRect = wrap.getBoundingClientRect();
+    const markerRect = marker.getBoundingClientRect();
+    let top = markerRect.top - wrapRect.top - 6;
+    const maxTop = wrapRect.height - minimapPopover.offsetHeight - 6;
+    top = Math.max(6, Math.min(top, Math.max(6, maxTop)));
+    minimapPopover.style.top = top + 'px';
+  }
+
+  let minimapCount = -1;
+
+  function minimapRows() {
+    return messagesEl ? [...messagesEl.querySelectorAll('.msg.user')] : [];
+  }
+
+  function updateMinimapActive() {
+    if (!minimapEl || minimapEl.hidden || !messagesEl) return;
+    const rows = minimapRows();
+    const markerEls = [...minimapEl.children];
+    if (!rows.length || !markerEls.length) return;
+    // 拉到最底时固定高亮最后一条；否则取视口上 30% 处最近的那条。
+    const atBottom = messagesEl.scrollTop + messagesEl.clientHeight >= messagesEl.scrollHeight - 4;
+    let active = rows.length - 1;
+    if (!atBottom) {
+      const anchor = messagesEl.scrollTop + messagesEl.clientHeight * 0.3;
+      active = 0;
+      rows.forEach((row, index) => {
+        if (row.offsetTop <= anchor) active = index;
+      });
+    }
+    markerEls.forEach((marker, index) => marker.classList.toggle('active', index === active));
+  }
+
+  // 标签只在用户消息数量变化时重建，否则只切高亮，避免刷新时整列闪动。
+  function ensureMinimapMarkers(count) {
+    if (minimapCount === count && minimapEl.children.length === count) return;
+    minimapEl.textContent = '';
+    for (let index = 0; index < count; index += 1) {
+      const marker = el('button', 'minimap-marker');
+      marker.type = 'button';
+      marker.addEventListener('click', () => {
+        const row = minimapRows()[index];
+        if (row) messagesEl.scrollTo({ top: Math.max(0, row.offsetTop - 8), behavior: 'smooth' });
+      });
+      marker.addEventListener('mouseenter', () => {
+        const row = minimapRows()[index];
+        const bubble = row && row.querySelector('.bubble');
+        const text = (bubble ? bubble.textContent : '').replace(/\s+/g, ' ').trim();
+        showMinimapPopover(marker, clipText(text, 160));
+      });
+      marker.addEventListener('mouseleave', hideMinimapPopover);
+      minimapEl.appendChild(marker);
+    }
+    minimapCount = count;
+    minimapEl.style.setProperty('--minimap-count', String(count));
+  }
+
+  // 左侧滚动标签：每个用户消息一条短横，整列居中连续排列，当前所在位置高亮，点一下跳过去。
+  function updateMinimap() {
+    if (!minimapEl || !messagesEl) return;
+    const rows = minimapRows();
+    const overflows = messagesEl.scrollHeight - messagesEl.clientHeight > 4;
+    if (rows.length < 2 || !overflows) {
+      minimapEl.hidden = true;
+      hideMinimapPopover();
+      return;
+    }
+    minimapEl.hidden = false;
+    ensureMinimapMarkers(rows.length);
+    updateMinimapActive();
   }
 
   function renderHeader() {
     const nameEl = document.getElementById('chat-name');
-    const badge = document.getElementById('chat-status');
     const subEl = document.getElementById('chat-sub');
     const space = selectedSpace();
     if (!space) {
       nameEl.textContent = state && state.error ? '读不到 Herdr' : '选择工作区';
-      badge.hidden = true;
       subEl.textContent = '';
-      wsDot.className = 'ws-dot';
       wsName.textContent = '工作区';
       workspaceBtn.title = '切换工作区';
       inputWrap.className = 'input-wrap';
       return;
     }
     nameEl.textContent = space.name || '未命名';
-    if (space.status) {
-      badge.hidden = false;
-      badge.textContent = statusLabel(space.status);
-      badge.className = 'status-badge ' + space.status;
-    } else {
-      badge.hidden = true;
-    }
     const machineLabel = space.machine ? space.machine : '本机';
     const parts = [machineLabel];
     if (space.terminal) parts.push(space.terminal);
     if (space.agents && space.agents.length > 1) parts.push(`${space.agents.length} 个 AI`);
     subEl.textContent = space.terminal ? parts.join(' · ') : `${machineLabel} · 没有运行中的 AI`;
 
-    wsDot.className = 'ws-dot' + (space.status ? ' ' + space.status : '');
     wsName.textContent = `工作区 · ${space.name || '未命名'}`;
     workspaceBtn.title = `切换工作区（当前：${space.name || '未命名'}）`;
-    inputWrap.className = 'input-wrap' + (space.status ? ' status-' + space.status : '');
+    inputWrap.className = 'input-wrap' + (space.status === 'blocked' || space.status === 'error' ? ' status-' + space.status : '');
   }
 
   function renderSpaces() {
@@ -736,6 +982,241 @@
     return card;
   }
 
+  function clipText(text, limit) {
+    const value = String(text || '');
+    return value.length > limit ? value.slice(0, limit) + '…' : value;
+  }
+
+  const ICONS = {
+    sparkle: '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M6 1.2 7.3 4.7 10.8 6 7.3 7.3 6 10.8 4.7 7.3 1.2 6 4.7 4.7Z" fill="currentColor"/></svg>',
+    run: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.2" width="9" height="7.6" rx="1.6"/><path d="M3.6 4.7 5.4 6 3.6 7.3M6.4 7.3h2"/></svg>',
+    read: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 1.8h4l2 2v6.4H3z"/><path d="M7 1.8v2h2M4.4 5.4h3.2M4.4 7.4h2.4"/></svg>',
+    edit: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.4 1.9 10.1 3.6 4.6 9.1 2.4 9.6l.5-2.2z"/></svg>',
+    search: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.3" cy="5.3" r="3.3"/><path d="m8 8 2.4 2.4"/></svg>',
+    fetch: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="4.4"/><path d="M1.8 6h8.4M6 1.6c1.4 1.3 2 2.7 2 4.4s-.6 3.1-2 4.4c-1.4-1.3-2-2.7-2-4.4s.6-3.1 2-4.4z"/></svg>',
+    list: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h8M2 6h8M2 9h5"/></svg>',
+    ask: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2.6h8v5.2H5.6L3.4 9.8V7.8H2z"/></svg>',
+    think: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 1.7a3.1 3.1 0 0 0-1.9 5.5c.3.2.5.5.5.9v.4h2.8v-.4c0-.4.2-.7.5-.9A3.1 3.1 0 0 0 6 1.7z"/><path d="M4.8 10.1h2.4M5.2 11.2h1.6"/></svg>',
+    tool: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.6 1.8a2.6 2.6 0 0 0-2.5 3.4L2 8.3V10h1.7l3.1-3.1a2.6 2.6 0 0 0 3.4-2.5l-1.5 1.5-1.4-.4-.4-1.4z"/></svg>',
+  };
+
+  function iconEl(name, className) {
+    const node = el('span', className || 'tool-icon');
+    node.innerHTML = ICONS[name] || ICONS.tool;
+    return node;
+  }
+
+  function toolKind(name) {
+    const n = (name || '').toLowerCase();
+    const has = (words) => words.some((word) => n.includes(word));
+    if (has(['question', 'ask'])) return { label: '询问', past: '发起了询问', icon: 'ask' };
+    if (has(['bash', 'exec', 'shell', 'terminal', 'run'])) return { label: '执行命令', past: '执行了命令', icon: 'run' };
+    if (has(['edit', 'write', 'patch', 'create'])) return { label: '编辑文件', past: '编辑了文件', icon: 'edit' };
+    if (has(['read'])) return { label: '读取文件', past: '读取了文件', icon: 'read' };
+    if (has(['search', 'grep', 'find'])) return { label: '搜索', past: '搜索了代码', icon: 'search' };
+    if (has(['fetch', 'browse', 'http', 'web'])) return { label: '抓取网页', past: '抓取了网页', icon: 'fetch' };
+    if (has(['list', 'glob', 'ls'])) return { label: '列出文件', past: '列出了文件', icon: 'list' };
+    const raw = (name || '工具').replace(/^mcp__/i, '');
+    return { label: raw, past: `调用了 ${raw}`, icon: 'tool' };
+  }
+
+  function joinPast(phrases) {
+    if (!phrases.length) return '';
+    if (phrases.length === 1) return phrases[0];
+    if (phrases.length === 2) return `${phrases[0]}并${phrases[1]}`;
+    if (phrases.length === 3) return `${phrases[0]}、${phrases[1]}并${phrases[2]}`;
+    return `${phrases[0]}、${phrases[1]}、${phrases[2]}等`;
+  }
+
+  function toggleableItem(key, head, body, caretHost) {
+    const open = Boolean(itemToggles.get(key));
+    const item = el('div', 'item' + (open ? ' open' : ''));
+    head.classList.add('item-head');
+    head.type = 'button';
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    (caretHost || head).appendChild(el('span', 'item-caret', '›'));
+    body.classList.add('item-body');
+    body.hidden = !open;
+    head.addEventListener('click', () => {
+      const next = body.hidden;
+      body.hidden = !next;
+      item.classList.toggle('open', next);
+      head.setAttribute('aria-expanded', next ? 'true' : 'false');
+      itemToggles.set(key, next);
+    });
+    item.appendChild(head);
+    item.appendChild(body);
+    return item;
+  }
+
+  function thinkItemEl(item, active) {
+    const head = el('button', 'think-head');
+    const top = el('span', 'tool-row-top');
+    top.appendChild(iconEl('think', 'item-mark think-mark'));
+    top.appendChild(el('span', 'think-label' + (active ? ' shimmer' : ''), active ? '思考中...' : '已思考'));
+    head.appendChild(top);
+    const excerpt = String(item.text || '').replace(/\s+/g, ' ').trim();
+    if (excerpt) head.appendChild(el('span', 'tool-row-desc', excerpt));
+    const body = el('div', 'think-body bubble');
+    if (item.text) appendMarkdown(body, item.text);
+    else body.appendChild(el('div', 'item-empty', '没有思考内容'));
+    return toggleableItem(item.key, head, body, top);
+  }
+
+  function toolItemEl(call, live) {
+    const running = call.state === 'pending' && live;
+    const state = call.state === 'error' ? 'error' : running ? 'running' : call.state === 'pending' ? 'pending' : 'done';
+    const kind = toolKind(call.name);
+    const head = el('button', 'tool-head ' + state);
+    const top = el('span', 'tool-row-top');
+    top.appendChild(iconEl(kind.icon, 'tool-icon'));
+    top.appendChild(el('span', 'tool-label', kind.label));
+    if (state === 'error') top.appendChild(el('span', 'tool-state-tag', '失败'));
+    head.appendChild(top);
+    if (call.summary) head.appendChild(el('span', 'tool-row-desc', call.summary));
+    const body = el('div', 'tool-body');
+    if (call.detail) {
+      const section = el('div', 'detail-section');
+      section.appendChild(el('div', 'detail-title', '输入'));
+      section.appendChild(el('pre', 'detail-pre', call.detail));
+      body.appendChild(section);
+    }
+    const outSection = el('div', 'detail-section');
+    outSection.appendChild(el('div', 'detail-title', state === 'error' ? '输出（出错）' : '输出'));
+    if (call.output) outSection.appendChild(el('pre', 'detail-pre' + (state === 'error' ? ' error' : ''), call.output));
+    else outSection.appendChild(el('div', 'item-empty', running ? '运行中…' : '没有输出'));
+    body.appendChild(outSection);
+    return toggleableItem('tool:' + (call.id || call.name), head, body, top);
+  }
+
+  // PI-Desktop 的做法：连续的多个工具调用收成一行「执行了命令并搜索了代码」，点开才是逐条命令。
+  function toolRunGroupEl(run, turnRunning) {
+    const phrases = [];
+    for (const item of run) {
+      const past = toolKind(item.call.name).past;
+      if (!phrases.includes(past)) phrases.push(past);
+    }
+    const key = 'tools:' + (run[0].call.id || run[0].call.name);
+    const open = itemToggles.has(key) ? itemToggles.get(key) : turnRunning;
+    const group = el('div', 'item tool-group' + (open ? ' open' : ''));
+    const head = el('button', 'tool-group-head item-head');
+    head.type = 'button';
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    head.appendChild(iconEl('run', 'item-mark tool-group-icon'));
+    head.appendChild(el('span', 'tool-group-phrase', joinPast(phrases)));
+    head.appendChild(el('span', 'item-caret', '›'));
+    const body = el('div', 'item-body tool-group-body');
+    body.hidden = !open;
+    for (const item of run) body.appendChild(toolItemEl(item.call, turnRunning));
+    head.addEventListener('click', () => {
+      const next = body.hidden;
+      body.hidden = !next;
+      group.classList.toggle('open', next);
+      head.setAttribute('aria-expanded', next ? 'true' : 'false');
+      itemToggles.set(key, next);
+    });
+    group.appendChild(head);
+    group.appendChild(body);
+    return group;
+  }
+
+  function liveThinkRowEl() {
+    const row = el('div', 'think-head live');
+    row.appendChild(iconEl('think', 'item-mark think-mark'));
+    row.appendChild(el('span', 'think-label shimmer', '思考中...'));
+    return row;
+  }
+
+  function formatDuration(ms, forceZero) {
+    if (!Number.isFinite(ms) || ms < 0) ms = 0;
+    const total = Math.floor(ms / 1000);
+    if (total < 1) return forceZero ? '0s' : '';
+    if (total < 60) return `${total}s`;
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    if (m < 60) return s ? `${m}m ${s}s` : `${m}m`;
+    return `${Math.floor(m / 60)}h ${m % 60}m`;
+  }
+
+  function proseRowEl(text) {
+    const row = el('div', 'msg assistant');
+    const bubble = el('div', 'bubble');
+    appendMarkdown(bubble, text);
+    row.appendChild(bubble);
+    return row;
+  }
+
+  // 过程组：连续的 thinking / 工具调用折成一条带用时的标题；正文不折，按原顺序单独成段。
+  function processGroupEl(entry, running, liveThinking) {
+    const open = groupToggles.has(entry.key) ? groupToggles.get(entry.key) : running;
+    const group = el('div', 'process-group' + (open ? ' open' : '') + (running ? ' running' : ''));
+    const head = el('button', 'process-head');
+    head.type = 'button';
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    head.appendChild(iconEl('sparkle', 'process-mark'));
+    head.appendChild(el('span', 'process-label', running ? '处理中…' : '已完成，用时'));
+    const startTs = entry.startTs || (running ? Date.now() : 0);
+    const durationText = running
+      ? formatDuration(Date.now() - startTs, true)
+      : formatDuration((entry.endTs || 0) - (entry.startTs || 0), false);
+    if (durationText) {
+      const dur = el('span', 'process-dur', durationText);
+      if (running && startTs) dur.dataset.start = String(startTs);
+      head.appendChild(dur);
+    }
+    head.appendChild(el('span', 'process-caret', '›'));
+    const body = el('div', 'process-body');
+    body.hidden = !open;
+    const parts = entry.parts || [];
+    const lastPart = parts[parts.length - 1];
+    let index = 0;
+    while (index < parts.length) {
+      const part = parts[index];
+      if (part.type === 'thinking') {
+        body.appendChild(thinkItemEl(part, running && part === lastPart));
+        index += 1;
+        continue;
+      }
+      const run = [part];
+      let next = index + 1;
+      while (next < parts.length && parts[next].type === 'tool') {
+        run.push(parts[next]);
+        next += 1;
+      }
+      if (run.length === 1) {
+        body.appendChild(toolItemEl(part.call, running));
+      } else {
+        body.appendChild(toolRunGroupEl(run, running));
+      }
+      index = next;
+    }
+    if (liveThinking) body.appendChild(liveThinkRowEl());
+    head.addEventListener('click', () => {
+      const next = body.hidden;
+      body.hidden = !next;
+      group.classList.toggle('open', next);
+      head.setAttribute('aria-expanded', next ? 'true' : 'false');
+      groupToggles.set(entry.key, next);
+    });
+    group.appendChild(head);
+    group.appendChild(body);
+    return group;
+  }
+
+  function noteRowEl(note) {
+    const LABEL = { compaction: '上下文已压缩', branch: '分支摘要', custom: '扩展消息' };
+    const head = el('button', 'note-head');
+    const top = el('span', 'tool-row-top');
+    top.appendChild(iconEl('sparkle', 'item-mark process-mark'));
+    top.appendChild(el('span', 'note-label', LABEL[note.kind] || LABEL.custom));
+    const preview = String(note.text || '').replace(/\s+/g, ' ').trim();
+    if (preview) top.appendChild(el('span', 'note-preview', clipText(preview, 80)));
+    head.appendChild(top);
+    const body = el('div', 'note-body bubble prose-bubble');
+    appendMarkdown(body, note.text || '');
+    return toggleableItem(note.key, head, body, top);
+  }
+
   function renderChat() {
     if (!messagesEl || !state) return;
     const space = selectedSpace();
@@ -745,12 +1226,20 @@
     const pendingKey = pendingList.map((p) => [p.id, p.state]);
     const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, currentChat, pendingKey]);
     if (key === lastChatRenderKey && !pendingScroll) return;
+    // 拖选或已选中消息文字时不重建 DOM，免得选中被清掉/串成全选；等松开且选中消失再补渲染。
+    if (renderedSpaceId === state.selectedSpaceId && (pointerDown || messageSelectionActive())) {
+      pendingChatRender = true;
+      return;
+    }
+    pendingChatRender = false;
+    renderedSpaceId = state.selectedSpaceId;
     lastChatRenderKey = key;
 
     const previousScrollTop = messagesEl.scrollTop;
     const nearBottom = messagesEl.children.length === 0
       || (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80);
     const messages = space && space.terminal && currentChat ? currentChat.messages : [];
+    const working = Boolean(space && space.status === 'working');
     messagesEl.textContent = '';
 
     if (!space) {
@@ -761,26 +1250,78 @@
       messagesEl.appendChild(el('div', 'empty-state', '正在加载对话…'));
     } else if (currentChat.error && !messages.length) {
       messagesEl.appendChild(el('div', 'empty-state', currentChat.error));
-    } else if (!messages.length && !pendingList.length && !questionnaires.length) {
+    } else if (!messages.length && !pendingList.length && !questionnaires.length && !working) {
       messagesEl.appendChild(el('div', 'empty-state', '这个工作区还没有 pi 对话'));
     } else {
-      for (const message of messages) {
+      const lastIndex = messages.length - 1;
+      const lastMessage = messages[lastIndex];
+      const entries = [];
+      let group = null;
+      let lastUserTs = 0;
+      for (let index = 0; index < messages.length; index++) {
+        const message = messages[index];
         if (message.role === 'user') {
+          group = null;
+          lastUserTs = message.ts || lastUserTs;
+          entries.push({ type: 'user', message });
+          continue;
+        }
+        if (message.role === 'note') {
+          group = null;
+          entries.push({ type: 'note', key: `note:${message.id || index}`, kind: message.kind, text: message.text });
+          continue;
+        }
+        if (message.role !== 'assistant') continue;
+        const blocks = message.blocks || [];
+        const msgKey = message.id || `i${index}`;
+        blocks.forEach((block, bi) => {
+          if (block.type === 'text' && block.text) {
+            group = null;
+            entries.push({ type: 'prose', text: block.text });
+            return;
+          }
+          const isBlock = (block.type === 'thinking' && block.text) || (block.type === 'tool' && block.tool);
+          if (!isBlock) return;
+          if (!group) {
+            group = { type: 'activity', key: `act:${msgKey}:${bi}`, parts: [], startTs: lastUserTs || message.ts || 0, endTs: 0 };
+            entries.push(group);
+          }
+          if (block.type === 'thinking') {
+            group.parts.push({ type: 'thinking', key: `think:${msgKey}:${bi}`, text: block.text });
+          } else {
+            group.parts.push({ type: 'tool', call: block.tool });
+          }
+          group.endTs = message.ts || group.endTs;
+        });
+      }
+      // 只有排在最后的活动组才是「处理中」，前面的都算已完成。
+      const tailEntry = entries[entries.length - 1];
+      for (const entry of entries) {
+        if (entry.type !== 'activity') continue;
+        entry.running = working && entry === tailEntry;
+      }
+      const hasRunningGroup = entries.some((entry) => entry.type === 'activity' && entry.running);
+      for (const entry of entries) {
+        if (entry.type === 'user') {
           const row = el('div', 'msg user');
           const bubble = el('div', 'bubble');
-          appendMarkdown(bubble, message.text);
+          appendMarkdown(bubble, stripHcTag(entry.message.text));
           row.appendChild(bubble);
           messagesEl.appendChild(row);
-        } else if (message.role === 'assistant' && message.text) {
-          const row = el('div', 'msg assistant');
-          const bubble = el('div', 'bubble');
-          appendMarkdown(bubble, message.text);
-          if (message.tools && message.tools.length) {
-            bubble.appendChild(el('div', 'tools', '工具：' + message.tools.join(' · ')));
-          }
-          row.appendChild(bubble);
-          messagesEl.appendChild(row);
+          continue;
         }
+        if (entry.type === 'prose') {
+          messagesEl.appendChild(proseRowEl(entry.text));
+          continue;
+        }
+        if (entry.type === 'note') {
+          messagesEl.appendChild(noteRowEl(entry));
+          continue;
+        }
+        const lastPart = entry.parts[entry.parts.length - 1];
+        const pendingTools = entry.parts.some((part) => part.type === 'tool' && part.call.state === 'pending');
+        const liveThink = entry.running && (!lastPart || lastPart.type !== 'thinking') && !pendingTools;
+        messagesEl.appendChild(processGroupEl(entry, entry.running, liveThink));
       }
       for (const pending of pendingList) {
         const row = el('div', 'msg user pending');
@@ -788,6 +1329,9 @@
         bubble.appendChild(el('div', 'pending-tag', pending.state === 'sending' ? '发送中…' : '待发送'));
         row.appendChild(bubble);
         messagesEl.appendChild(row);
+      }
+      if (working && !hasRunningGroup && (!lastMessage || lastMessage.role === 'user' || entries.every((entry) => entry.type !== 'activity'))) {
+        messagesEl.appendChild(processGroupEl({ key: 'live-turn', parts: [], startTs: lastUserTs || Date.now(), endTs: 0 }, true, true));
       }
       for (const questionnaire of questionnaires) {
         messagesEl.appendChild(renderQuestionnaire(questionnaire));
@@ -800,6 +1344,8 @@
       messagesEl.scrollTop = previousScrollTop;
     }
     pendingScroll = false;
+    renderMeta();
+    requestAnimationFrame(updateMinimap);
   }
 
   function userTextCount(messages, text) {
@@ -949,14 +1495,72 @@
 
   workspaceBtn.addEventListener('click', (event) => {
     event.stopPropagation();
+    closeMetaPopover();
+    closeTodoPopover();
     if (popoverOpen) closePopover();
     else openPopover();
   });
 
+  modelBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!modelBtn.disabled) openMetaPopover('model');
+  });
+
+  thinkingBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!thinkingBtn.disabled) openMetaPopover('thinking');
+  });
+
+  todoBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (todoBtn.disabled) return;
+    if (todoOpen) {
+      closeTodoPopover();
+      return;
+    }
+    closePopover();
+    closeMetaPopover();
+    todoOpen = true;
+    todoPopover.hidden = false;
+    todoBtn.setAttribute('aria-expanded', 'true');
+    renderTodoList();
+  });
+
   document.addEventListener('pointerdown', (event) => {
+    if (metaOpen && !event.target.closest('#meta-popover') && !event.target.closest('#model-btn') && !event.target.closest('#thinking-btn')) {
+      closeMetaPopover();
+    }
+    if (todoOpen && !event.target.closest('#todo-popover') && !event.target.closest('#todo-btn')) {
+      closeTodoPopover();
+    }
     if (!popoverOpen) return;
     if (event.target.closest('#workspace-popover') || event.target.closest('#workspace-btn')) return;
     closePopover();
+  });
+
+  messagesEl.addEventListener('pointerdown', () => { pointerDown = true; });
+  messagesEl.addEventListener('scroll', updateMinimapActive, { passive: true });
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => updateMinimap()).observe(messagesEl);
+  }
+  const releasePointer = () => {
+    if (!pointerDown) return;
+    pointerDown = false;
+    if (!pendingChatRender) return;
+    // 放到下一拍，先让点击（如过程组展开）落完再重建。
+    setTimeout(() => {
+      if (!pendingChatRender || messageSelectionActive()) return;
+      pendingChatRender = false;
+      renderChat();
+    }, 0);
+  };
+  document.addEventListener('pointerup', releasePointer);
+  document.addEventListener('pointercancel', releasePointer);
+  window.addEventListener('blur', releasePointer);
+  document.addEventListener('selectionchange', () => {
+    if (!pendingChatRender || pointerDown || messageSelectionActive()) return;
+    pendingChatRender = false;
+    renderChat();
   });
 
   inputEl.addEventListener('input', () => {
@@ -970,7 +1574,6 @@
       sendMessage();
     }
   });
-  sendBtn.addEventListener('click', sendMessage);
 
   document.addEventListener('click', (event) => {
     const link = event.target.closest && event.target.closest('a.md-link');
@@ -984,10 +1587,20 @@
     if (event.key === 'Escape' && !event.isComposing) {
       event.preventDefault();
       event.stopPropagation();
-      if (popoverOpen) closePopover();
+      if (metaOpen) closeMetaPopover();
+      else if (todoOpen) closeTodoPopover();
+      else if (popoverOpen) closePopover();
       else post({ type: 'closeDialog' });
     }
   });
+
+  setInterval(() => {
+    document.querySelectorAll('.process-dur[data-start]').forEach((node) => {
+      const start = Number(node.dataset.start || 0);
+      if (!start) return;
+      node.textContent = formatDuration(Date.now() - start, true);
+    });
+  }, 1000);
 
   window.applyState = applyState;
   window.applyChat = applyChat;

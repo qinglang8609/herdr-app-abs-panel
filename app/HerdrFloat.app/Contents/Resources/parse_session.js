@@ -1,55 +1,223 @@
 const fs = require("fs");
 const file = process.argv[1];
 const lines = fs.readFileSync(file, "utf8").split("\n");
-const messages = [];
-const calls = [];
-const answered = new Set();
 
+function clip(text, limit) {
+  return text.length > limit ? text.slice(0, limit) + "…" : text;
+}
+
+function toolSummary(args) {
+  if (!args || typeof args !== "object") return "";
+  let value;
+  for (const key of ["command", "path", "queries", "query", "url", "pattern", "tool", "text"]) {
+    const raw = args[key];
+    if (typeof raw === "string" && raw.trim()) {
+      value = raw;
+      break;
+    }
+    if (Array.isArray(raw)) {
+      const joined = raw.filter((v) => typeof v === "string").join(" ");
+      if (joined) {
+        value = joined;
+        break;
+      }
+    }
+  }
+  if (value === undefined) {
+    for (const key of Object.keys(args).sort()) {
+      if (typeof args[key] === "string" && args[key]) {
+        value = args[key];
+        break;
+      }
+    }
+  }
+  if (!value) return "";
+  const oneLine = value.split(/[\n\t]/).join(" ");
+  return oneLine.length > 64 ? oneLine.slice(0, 64) + "…" : oneLine;
+}
+
+function toolDetail(args) {
+  if (!args || typeof args !== "object") return "";
+  const keys = Object.keys(args);
+  if (!keys.length) return "";
+  if (keys.length === 1 && typeof args[keys[0]] === "string") return clip(args[keys[0]], 1200);
+  try {
+    return clip(JSON.stringify(args, null, 2), 1200);
+  } catch (_) {
+    return "";
+  }
+}
+
+function contentText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((part) => part && part.type === "text" && typeof part.text === "string")
+      .map((part) => part.text)
+      .join("\n");
+  }
+  return "";
+}
+
+const entries = [];
 for (const line of lines) {
-  if (!line.startsWith('{"type":"message"')) continue;
-  const head = line.slice(0, 400);
-  const isToolResult = head.includes('"role":"toolResult"');
-  const isQuestionResult = isToolResult && head.includes('"toolName":"ask_user_question"');
-  if (isToolResult && !isQuestionResult) continue;
-
+  if (!line.trim()) continue;
   let data;
   try {
     data = JSON.parse(line);
   } catch (_) {
     continue;
   }
-  const message = data.message || {};
-  const role = message.role;
+  if (!data || data.type === "session") continue;
+  entries.push(data);
+}
 
-  if (role === "toolResult") {
-    if (message.toolName === "ask_user_question" && typeof message.toolCallId === "string") {
-      answered.add(message.toolCallId);
+// 与 TUI 一致：从最后一条沿 parentId 走回根，只取当前活动分支（/tree 留下的旧分支不显示）。
+const byId = new Map();
+for (const entry of entries) {
+  if (typeof entry.id === "string") byId.set(entry.id, entry);
+}
+let last = entries[entries.length - 1];
+let lastHasParent = Boolean(last && typeof last.parentId === "string" && byId.has(last.parentId));
+let path = entries;
+if (last && typeof last.id === "string" && byId.has(last.id) && (lastHasParent || entries.length === 1)) {
+  const chain = [];
+  let current = byId.get(last.id);
+  while (current) {
+    chain.push(current);
+    current = current.parentId ? byId.get(current.parentId) : null;
+  }
+  chain.reverse();
+  path = chain;
+}
+
+// 压缩：最新的 compaction 取代它之前被摘要的条目，摘要排在最前，与 TUI 渲染一致。
+let visible = path;
+let compaction = null;
+for (const entry of path) {
+  if (entry.type === "compaction") compaction = entry;
+}
+if (compaction) {
+  const idx = path.indexOf(compaction);
+  const kept = [];
+  let foundFirst = false;
+  for (let i = 0; i < idx; i++) {
+    const entry = path[i];
+    if (entry.id === compaction.firstKeptEntryId) foundFirst = true;
+    if (foundFirst && !(entry.type === "message" && entry.message && entry.message.role === "system")) {
+      kept.push(entry);
+    }
+  }
+  visible = [compaction, ...kept, ...path.slice(idx + 1)];
+}
+
+const results = new Map();
+const answered = new Set();
+const calls = [];
+
+for (const entry of visible) {
+  if (entry.type !== "message") continue;
+  const message = entry.message || {};
+  if (message.role !== "toolResult") continue;
+  if (typeof message.toolCallId === "string") {
+    results.set(message.toolCallId, {
+      state: message.isError ? "error" : "done",
+      output: clip(contentText(message.content), 2500),
+    });
+    if (message.toolName === "ask_user_question") answered.add(message.toolCallId);
+  }
+}
+
+const messages = [];
+let currentModel = null;
+let currentProvider = null;
+let currentThinking = null;
+
+for (const entry of visible) {
+  const ts = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) || 0 : 0;
+  if (entry.type === "model_change") {
+    if (typeof entry.modelId === "string" && entry.modelId) currentModel = entry.modelId;
+    if (typeof entry.provider === "string" && entry.provider) currentProvider = entry.provider;
+    continue;
+  }
+  if (entry.type === "thinking_level_change") {
+    if (typeof entry.thinkingLevel === "string" && entry.thinkingLevel) currentThinking = entry.thinkingLevel;
+    continue;
+  }
+  if (entry.type === "compaction" || entry.type === "branch_summary") {
+    const summary = typeof entry.summary === "string" ? entry.summary.trim() : "";
+    if (summary) {
+      messages.push({
+        id: typeof entry.id === "string" ? entry.id : "",
+        role: "note",
+        kind: entry.type === "compaction" ? "compaction" : "branch",
+        text: clip(summary, 4000),
+        blocks: [],
+        ts,
+      });
     }
     continue;
   }
+  if (entry.type === "custom_message") {
+    if (entry.display === false) continue;
+    const text = contentText(entry.content).trim();
+    if (text) {
+      messages.push({
+        id: typeof entry.id === "string" ? entry.id : "",
+        role: "note",
+        kind: "custom",
+        text: clip(text, 2000),
+        blocks: [],
+        ts,
+      });
+    }
+    continue;
+  }
+  if (entry.type !== "message") continue;
+  const message = entry.message || {};
+  const role = message.role;
   if (role !== "user" && role !== "assistant") continue;
 
   const texts = [];
-  const tools = [];
+  const blocks = [];
   const content = message.content;
   if (typeof content === "string") {
-    if (content.trim()) texts.push(content);
+    if (content.trim()) {
+      texts.push(content);
+      blocks.push({ type: "text", text: content, tool: null });
+    }
   } else if (Array.isArray(content)) {
     for (const part of content) {
       if (!part || typeof part !== "object") continue;
       if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
         texts.push(part.text);
-      } else if (role === "assistant" && part.type === "toolCall") {
-        if (typeof part.name === "string" && part.name && !tools.includes(part.name)) {
-          tools.push(part.name);
-        }
+        blocks.push({ type: "text", text: part.text, tool: null });
+      } else if (role === "assistant" && part.type === "thinking") {
+        const think = (typeof part.thinking === "string" ? part.thinking : typeof part.text === "string" ? part.text : "").trim();
+        if (think) blocks.push({ type: "thinking", text: clip(think, 3500), tool: null });
+      } else if (role === "assistant" && part.type === "toolCall" && typeof part.name === "string" && part.name) {
+        const id = typeof part.id === "string" ? part.id : "";
+        const args = part.arguments && typeof part.arguments === "object" ? part.arguments : null;
+        const result = results.get(id);
+        blocks.push({
+          type: "tool",
+          text: null,
+          tool: {
+            id,
+            name: part.name,
+            summary: toolSummary(args),
+            state: result ? result.state : "pending",
+            detail: toolDetail(args),
+            output: result ? result.output : "",
+          },
+        });
         if (
           part.name === "ask_user_question" &&
           typeof part.id === "string" &&
-          part.arguments &&
-          Array.isArray(part.arguments.questions)
+          args &&
+          Array.isArray(args.questions)
         ) {
-          const questions = part.arguments.questions.map((q) => ({
+          const questions = args.questions.map((q) => ({
             header: typeof q.header === "string" ? q.header : "",
             question: typeof q.question === "string" ? q.question : "",
             multiSelect: !!q.multiSelect,
@@ -68,10 +236,27 @@ for (const line of lines) {
     }
   }
   const text = texts.join("\n").trim();
-  if (!text) continue;
-  messages.push({ role, text, tools });
+  if (role === "user" && text.startsWith("<hc>")) continue;
+  if (role === "user") {
+    if (!text) continue;
+    messages.push({ id: typeof entry.id === "string" ? entry.id : "", role: "user", text, blocks: [], ts });
+  } else if (blocks.length) {
+    messages.push({
+      id: typeof entry.id === "string" ? entry.id : "",
+      role: "assistant",
+      text,
+      blocks,
+      ts,
+    });
+  }
   if (messages.length > 80) messages.shift();
 }
 
 const questionnaires = calls.filter((call) => !answered.has(call.toolCallId));
-process.stdout.write(JSON.stringify({ messages, questionnaires }));
+process.stdout.write(JSON.stringify({
+  messages,
+  questionnaires,
+  model: currentModel,
+  modelProvider: currentProvider,
+  thinking: currentThinking,
+}));
