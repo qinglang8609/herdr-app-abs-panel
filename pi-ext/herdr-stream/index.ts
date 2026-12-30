@@ -72,7 +72,13 @@ export default function herdrStream(pi: ExtensionAPI) {
 		queue({ t: "tool", ph: "end", id: event?.toolCallId, err: !!event?.isError });
 	});
 
-	pi.on("agent_start", async (_event, ctx) => { ensureFile(ctx); queue({ t: "agent", ph: "start" }); });
+	pi.on("agent_start", async (_event, ctx) => {
+		ensureFile(ctx);
+		// 每轮开始时清空事件文件：只保留当前轮，文件不会无限长大；对话窗按字节偏移读，大小变小会自动重置。
+		if (file) { try { writeFileSync(file, ""); } catch {} }
+		buf = [];
+		queue({ t: "agent", ph: "start" });
+	});
 	pi.on("agent_settled", async (_event, ctx) => { ensureFile(ctx); queue({ t: "agent", ph: "settled" }); flush(); });
 	pi.on("session_shutdown", async () => { flush(); });
 	process.on("exit", flush);

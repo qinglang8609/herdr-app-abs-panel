@@ -577,9 +577,8 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             }
         case "completeFiles":
             let spaceId = body["spaceId"] as? String ?? ""
-            guard let space = selectedSpace(), space.id == spaceId,
-                  let terminal = space.terminal, !terminal.isEmpty else { return }
-            let cwd = lastState?.cwds[terminal] ?? (space.folder ?? "")
+            guard let space = selectedSpace(), space.id == spaceId else { return }
+            let cwd = space.terminal.flatMap { lastState?.cwds[$0] } ?? (space.folder ?? "")
             guard !cwd.isEmpty else { return }
             let machine = space.machine
             workQueue.async { [weak self] in
