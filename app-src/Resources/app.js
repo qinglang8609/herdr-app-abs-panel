@@ -335,6 +335,7 @@
   let starting = false;
   let drafts = {};
   let lastPasteTarget = null;
+  let pendingStartText = '';
   let olderMessages = [];
   let olderSpaceId = null;
   let moreEarlier = null;
@@ -507,6 +508,7 @@
     if (!startMode) {
       if (starting) {
         starting = false;
+        pendingStartText = '';
         if (startInputEl) {
           startInputEl.disabled = false;
           startInputEl.placeholder = START_PLACEHOLDER;
@@ -605,6 +607,19 @@
       : (ready ? '给这个工作区的 AI 发消息…' : '这个工作区没有运行中的 AI');
   }
 
+  let draftTimer = 0;
+  let draftPending = null;
+
+  function flushDraft() {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = 0;
+    }
+    if (!draftPending) return;
+    post({ type: 'saveDraft', spaceId: draftPending.spaceId, text: draftPending.text });
+    draftPending = null;
+  }
+
   function saveCurrentDraft() {
     const space = selectedSpace();
     if (!space) return;
@@ -613,7 +628,9 @@
     const text = el.value;
     if (text) drafts[space.id] = text;
     else delete drafts[space.id];
-    post({ type: 'saveDraft', spaceId: space.id, text });
+    draftPending = { spaceId: space.id, text };
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = setTimeout(flushDraft, 220);
   }
 
   function applyDraftForSpace() {
@@ -695,6 +712,7 @@
       thinking: (c && c.thinking) || '',
     };
     starting = true;
+    pendingStartText = text;
     startInputEl.disabled = true;
     startInputEl.placeholder = '正在启动 pi…';
     if (startErrorEl) startErrorEl.hidden = true;
@@ -708,6 +726,11 @@
         if (startInputEl) {
           startInputEl.disabled = false;
           startInputEl.placeholder = START_PLACEHOLDER;
+          if (!startInputEl.value && pendingStartText) {
+            startInputEl.value = pendingStartText;
+            autoGrowStart();
+            saveCurrentDraft();
+          }
         }
         if (startErrorEl) {
           startErrorEl.textContent = '启动超时，请查看 Herdr 终端';
@@ -724,6 +747,11 @@
       if (startInputEl) {
         startInputEl.disabled = false;
         startInputEl.placeholder = START_PLACEHOLDER;
+        if (!startInputEl.value && pendingStartText) {
+          startInputEl.value = pendingStartText;
+          autoGrowStart();
+          saveCurrentDraft();
+        }
         startInputEl.focus();
       }
       if (startErrorEl) {
@@ -1854,7 +1882,7 @@
     });
   });
 
-  document.getElementById('close-btn').addEventListener('click', () => post({ type: 'closeDialog' }));
+  document.getElementById('close-btn').addEventListener('click', () => { flushDraft(); post({ type: 'closeDialog' }); });
 
   const toggleWorkspacePopover = (event) => {
     event.stopPropagation();
@@ -1999,6 +2027,9 @@
   document.addEventListener('pointerup', releasePointer);
   document.addEventListener('pointercancel', releasePointer);
   window.addEventListener('blur', releasePointer);
+  window.addEventListener('pagehide', flushDraft);
+  window.addEventListener('beforeunload', flushDraft);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushDraft(); });
   document.addEventListener('selectionchange', () => {
     if (!pendingChatRender || pointerDown || messageSelectionActive()) return;
     pendingChatRender = false;
@@ -2034,7 +2065,10 @@
       if (metaOpen) closeMetaPopover();
       else if (todoOpen) closeTodoPopover();
       else if (popoverOpen) closePopover();
-      else post({ type: 'closeDialog' });
+      else {
+        flushDraft();
+        post({ type: 'closeDialog' });
+      }
     }
   });
 
@@ -2067,8 +2101,12 @@
   window.onStartResult = onStartResult;
   window.onPasteImage = onPasteImage;
   window.onDrafts = (obj) => {
-    drafts = (obj && typeof obj === 'object') ? Object.assign({}, obj) : {};
-    applyDraftForSpace();
+    const saved = (obj && typeof obj === 'object') ? obj : {};
+    drafts = Object.assign({}, saved, drafts);
+    const space = selectedSpace();
+    const el = space ? (space.terminal ? inputEl : startInputEl) : null;
+    if (!el || !el.value) applyDraftForSpace();
+    else saveCurrentDraft();
   };
   window.applyState = applyState;
   window.applyChat = applyChat;

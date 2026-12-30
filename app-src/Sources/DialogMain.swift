@@ -58,6 +58,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
 
     func applicationWillTerminate(_ notification: Notification) {
         saveDialogFrame()
+        defaults?.synchronize()
     }
 
     private func setupMenu() {
@@ -511,7 +512,6 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             var drafts = (defaults?.dictionary(forKey: "inputDrafts") as? [String: String]) ?? [:]
             if text.isEmpty { drafts.removeValue(forKey: spaceId) } else { drafts[spaceId] = text }
             defaults?.set(drafts, forKey: "inputDrafts")
-            defaults?.synchronize()
         case "pasteImage":
             let pb = NSPasteboard.general
             var png = pb.data(forType: .png)
