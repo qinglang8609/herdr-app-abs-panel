@@ -16,6 +16,7 @@ final class DialogWebView: WKWebView {
 final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, NSWindowDelegate {
     private let backend = Backend()
     private let workQueue = DispatchQueue(label: "herdr.dialog.backend", qos: .userInitiated)
+    private let stopQueue = DispatchQueue(label: "herdr.dialog.stop", qos: .userInitiated)
     private let defaults = UserDefaults(suiteName: "dev.fanchao.herdrfloat.prefs")
 
     private var panel: DialogPanel!
@@ -406,6 +407,18 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
     }
 
+    private func handleStop(terminal: String) {
+        guard !terminal.isEmpty else { return }
+        stopQueue.async { [weak self] in
+            guard let self = self else { return }
+            _ = runProcess(self.backend.hc, ["interrupt", terminal], timeout: 8)
+            DispatchQueue.main.async {
+                self.pollState()
+                self.requestChat()
+            }
+        }
+    }
+
     private func handleSend(id: Int, terminal: String, text: String) {
         guard !terminal.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         workQueue.async { [weak self] in
@@ -615,6 +628,9 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let terminal = body["terminal"] as? String ?? ""
             let text = body["text"] as? String ?? ""
             handleSend(id: id, terminal: terminal, text: text)
+        case "stop":
+            let terminal = body["terminal"] as? String ?? ""
+            handleStop(terminal: terminal)
         case "loadEarlier":
             let before = body["beforeId"] as? String ?? ""
             guard let space = selectedSpace(), !before.isEmpty,

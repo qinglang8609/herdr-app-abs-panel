@@ -272,6 +272,7 @@
 
   const inputEl = document.getElementById('input');
   const inputWrap = document.getElementById('input-wrap');
+  const sendStopBtn = document.getElementById('send-stop-btn');
   const messagesEl = document.getElementById('messages');
   const composerErrorEl = document.getElementById('composer-error');
   const workspaceBtn = document.getElementById('workspace-btn');
@@ -607,6 +608,33 @@
     inputEl.placeholder = blocked
       ? (waiting ? '等待 pi 继续…' : '请先回答上方的问卷')
       : (ready ? '给这个工作区的 AI 发消息…' : '这个工作区没有运行中的 AI');
+    updateSendStopButton(space, ready);
+  }
+
+  function isTaskWorking() {
+    const space = selectedSpace();
+    return Boolean(space && space.terminal && space.status === 'working');
+  }
+
+  function updateSendStopButton(space = selectedSpace(), ready = null) {
+    if (!sendStopBtn) return;
+    const working = Boolean(space && space.terminal && space.status === 'working');
+    sendStopBtn.classList.toggle('stop', working);
+    sendStopBtn.title = working ? '停止任务（Esc）' : '发送（回车）';
+    sendStopBtn.setAttribute('aria-label', working ? '停止任务' : '发送');
+    if (working) {
+      sendStopBtn.disabled = false;
+      return;
+    }
+    const canSend = (ready !== null ? ready : Boolean(space && space.terminal && !currentQuestionnaires().length))
+      && !sending && Boolean(inputEl && inputEl.value.trim());
+    sendStopBtn.disabled = !canSend;
+  }
+
+  function stopTask() {
+    const space = selectedSpace();
+    if (!space || !space.terminal || !isTaskWorking()) return;
+    post({ type: 'stop', terminal: space.terminal });
   }
 
   let draftTimer = 0;
@@ -2235,6 +2263,12 @@
       sendMessage();
     }
   });
+  if (sendStopBtn) {
+    sendStopBtn.addEventListener('click', () => {
+      if (isTaskWorking()) stopTask();
+      else if (!sendStopBtn.disabled) sendMessage();
+    });
+  }
 
   document.addEventListener('click', (event) => {
     const link = event.target.closest && event.target.closest('a.md-link');
@@ -2251,6 +2285,8 @@
       if (metaOpen) closeMetaPopover();
       else if (todoOpen) closeTodoPopover();
       else if (popoverOpen) closePopover();
+      else if (suggest) closeSuggest();
+      else if (isTaskWorking()) stopTask();
       else {
         flushDraft();
         post({ type: 'closeDialog' });

@@ -425,19 +425,10 @@ final class Backend {
     }
 
     private func chatDTO(spaceId: String, terminal: String, status: String?, session: PiSessionDTO, machine: String?) -> ChatDTO {
-        var model = session.model
-        var provider = session.modelProvider
-        var thinking = session.thinking
-        // 会话里没有 model/thinking 变更事件（默认模型启动）时，用设置里的默认值兜底，避免按钮显示空。
-        if model == nil || thinking == nil {
-            let info = loadStartInfo(machine: machine)
-            if model == nil { model = info.model; provider = info.provider }
-            if thinking == nil { thinking = info.thinking }
-        }
-        return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
-                       messages: session.messages, questionnaires: session.questionnaires, error: nil,
-                       model: model, modelProvider: provider, thinking: thinking,
-                       models: modelsFor(machine: machine), hasEarlier: session.hasEarlier)
+        ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
+                messages: session.messages, questionnaires: session.questionnaires, error: nil,
+                model: session.model, modelProvider: session.modelProvider, thinking: session.thinking,
+                models: modelsFor(machine: machine), hasEarlier: session.hasEarlier)
     }
 
     func loadChat(spaceId: String, terminal: String, cwd: String, machine: String?, status: String?,
@@ -452,6 +443,14 @@ final class Backend {
             dto = loadLocalChat(spaceId: spaceId, terminal: terminal, slug: slug, status: status, before: before)
         }
         let fingerprint = dto.messages.suffix(2).map { "\($0.id)|\($0.ts)" }.joined(separator: ",")
+        // 会话文件不存在或为空（pi 已结束/空闲、或从未写过 model/thinking 变更事件）时，
+        // 模型/思考强度取不到，用该机器自己的默认模型列表兜底，避免按钮显示空。
+        if dto.model == nil || dto.thinking == nil || dto.models.isEmpty {
+            let info = loadStartInfo(machine: machine)
+            if dto.model == nil { dto.model = info.model; dto.modelProvider = info.provider }
+            if dto.thinking == nil { dto.thinking = info.thinking }
+            if dto.models.isEmpty { dto.models = info.models }
+        }
         dto.todo = loadTodo(cwd: effectiveCwd, machine: machine, fingerprint: fingerprint)
         return dto
     }
