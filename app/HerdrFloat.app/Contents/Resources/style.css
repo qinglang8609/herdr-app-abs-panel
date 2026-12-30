@@ -1481,11 +1481,11 @@ body.start-mode .composer {
 .send-stop-btn.stop .ss-stop { display: inline-flex; }
 .send-stop-btn.stop {
   background: transparent;
-  color: var(--blocked);
+  color: var(--fg);
 }
 .send-stop-btn.stop:hover:not(:disabled) {
   background: transparent;
-  color: var(--blocked);
+  color: var(--bright);
 }
 
 /* 发送/停止按钮任何状态都不出现背景或焦点框 */
