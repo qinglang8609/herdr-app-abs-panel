@@ -500,6 +500,32 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                     if ok { self.pollState() }
                 }
             }
+        case "loadDrafts":
+            let drafts = (defaults?.dictionary(forKey: "inputDrafts") as? [String: String]) ?? [:]
+            let json = Logic.encodeJSON(drafts)
+            evaluate("if (window.onDrafts) window.onDrafts(\(json));")
+        case "saveDraft":
+            let spaceId = body["spaceId"] as? String ?? ""
+            let text = body["text"] as? String ?? ""
+            guard !spaceId.isEmpty else { return }
+            var drafts = (defaults?.dictionary(forKey: "inputDrafts") as? [String: String]) ?? [:]
+            if text.isEmpty { drafts.removeValue(forKey: spaceId) } else { drafts[spaceId] = text }
+            defaults?.set(drafts, forKey: "inputDrafts")
+            defaults?.synchronize()
+        case "pasteImage":
+            let pb = NSPasteboard.general
+            var png = pb.data(forType: .png)
+            if png == nil, let tiff = pb.data(forType: .tiff),
+               let rep = NSBitmapImageRep(data: tiff) {
+                png = rep.representation(using: .png, properties: [:])
+            }
+            guard let data = png, !data.isEmpty else { return }
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("pi-clipboard-\(UUID().uuidString.lowercased()).png")
+            if (try? data.write(to: url)) != nil {
+                let json = Logic.encodeJSON(url.path)
+                evaluate("if (window.onPasteImage) window.onPasteImage(\(json));")
+            }
         case "copy":
             let text = body["text"] as? String ?? ""
             if !text.isEmpty {

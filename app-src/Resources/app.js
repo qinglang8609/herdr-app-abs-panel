@@ -333,6 +333,8 @@
   let startSelSpaceId = null;
   let startSelDirty = false;
   let starting = false;
+  let drafts = {};
+  let lastPasteTarget = null;
   let olderMessages = [];
   let olderSpaceId = null;
   let moreEarlier = null;
@@ -521,12 +523,13 @@
       starting = false;
       if (startInputEl) {
         startInputEl.disabled = false;
-        startInputEl.value = '';
+        startInputEl.value = drafts[spaceId] || '';
         startInputEl.placeholder = START_PLACEHOLDER;
         startInputEl.style.height = '40px';
       }
       if (startErrorEl) startErrorEl.hidden = true;
       if (startInputEl) setTimeout(() => { if (isStartMode() && !startInputEl.disabled) startInputEl.focus(); }, 30);
+      if (startInputEl) autoGrowStart();
     } else if (!startSel && c && c.model && !startSelDirty) {
       startSel = { model: c.model, provider: c.modelProvider || '', thinking: c.thinking || '' };
     }
@@ -602,6 +605,76 @@
       : (ready ? '给这个工作区的 AI 发消息…' : '这个工作区没有运行中的 AI');
   }
 
+  function saveCurrentDraft() {
+    const space = selectedSpace();
+    if (!space) return;
+    const el = space.terminal ? inputEl : startInputEl;
+    if (!el) return;
+    const text = el.value;
+    if (text) drafts[space.id] = text;
+    else delete drafts[space.id];
+    post({ type: 'saveDraft', spaceId: space.id, text });
+  }
+
+  function applyDraftForSpace() {
+    const space = selectedSpace();
+    if (!space) return;
+    const text = drafts[space.id] || '';
+    if (space.terminal) {
+      if (inputEl && inputEl.value !== text) {
+        inputEl.value = text;
+        inputEl.style.height = '32px';
+        autoGrow();
+      }
+    } else if (startInputEl && startInputEl.value !== text) {
+      startInputEl.value = text;
+      autoGrowStart();
+    }
+    updateComposer();
+  }
+
+  function insertAtCursor(el, text) {
+    const startPos = el.selectionStart == null ? el.value.length : el.selectionStart;
+    const endPos = el.selectionEnd == null ? el.value.length : el.selectionEnd;
+    const before = el.value.slice(0, startPos);
+    const after = el.value.slice(endPos);
+    const lead = before && !/\s$/.test(before) ? ' ' : '';
+    const tail = after && !/^\s/.test(after) ? ' ' : '';
+    const inserted = lead + text + tail;
+    el.value = before + inserted + after;
+    const pos = (before + inserted).length;
+    if (el.setSelectionRange) el.setSelectionRange(pos, pos);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function onPasteImage(path) {
+    if (!path) return;
+    let el = lastPasteTarget;
+    if (el !== inputEl && el !== startInputEl) {
+      el = document.activeElement === startInputEl ? startInputEl : inputEl;
+    }
+    lastPasteTarget = null;
+    if (!el) return;
+    insertAtCursor(el, path);
+    if (el.focus) el.focus();
+  }
+
+  function handleImagePaste(event) {
+    const items = event.clipboardData && event.clipboardData.items;
+    if (!items) return;
+    let hasImage = false;
+    for (const item of items) {
+      if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+        hasImage = true;
+        break;
+      }
+    }
+    if (!hasImage) return;
+    event.preventDefault();
+    lastPasteTarget = event.target;
+    post({ type: 'pasteImage' });
+  }
+
   function autoGrowStart() {
     if (!startInputEl) return;
     startInputEl.style.height = '40px';
@@ -628,6 +701,7 @@
     post({ type: 'startAgent', text, model: sel.model || '', provider: sel.provider || '', thinking: sel.thinking || '' });
     startInputEl.value = '';
     autoGrowStart();
+    saveCurrentDraft();
     setTimeout(() => {
       if (starting && isStartMode()) {
         starting = false;
@@ -680,7 +754,10 @@
     document.getElementById('conn-error').textContent = state.error || '';
     renderSpaces();
     renderHeader();
-    if (previousSelection !== state.selectedSpaceId) renderChat();
+    if (previousSelection !== state.selectedSpaceId) {
+      renderChat();
+      applyDraftForSpace();
+    }
     updateComposer();
   }
 
@@ -1705,6 +1782,7 @@
     pendingSend = { id, terminal: space.terminal, text, spaceId: space.id };
     inputEl.value = '';
     autoGrow();
+    saveCurrentDraft();
     pendingScroll = true;
     renderChat();
     updateComposer();
@@ -1732,6 +1810,7 @@
       if (inputEl && space && space.id === pending.spaceId && !inputEl.value) {
         inputEl.value = pending.text;
         autoGrow();
+        saveCurrentDraft();
       }
       composerErrorEl.textContent = '发送失败：' + (result.error || '未知错误');
       composerErrorEl.hidden = false;
@@ -1813,7 +1892,9 @@
     startInputEl.addEventListener('input', () => {
       autoGrowStart();
       if (startErrorEl) startErrorEl.hidden = true;
+      saveCurrentDraft();
     });
+    startInputEl.addEventListener('paste', handleImagePaste);
     startInputEl.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -1928,7 +2009,9 @@
     autoGrow();
     composerErrorEl.hidden = true;
     updateComposer();
+    saveCurrentDraft();
   });
+  inputEl.addEventListener('paste', handleImagePaste);
   inputEl.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -1982,6 +2065,11 @@
 
   window.onEarlier = onEarlier;
   window.onStartResult = onStartResult;
+  window.onPasteImage = onPasteImage;
+  window.onDrafts = (obj) => {
+    drafts = (obj && typeof obj === 'object') ? Object.assign({}, obj) : {};
+    applyDraftForSpace();
+  };
   window.applyState = applyState;
   window.applyChat = applyChat;
   window.onSendResult = onSendResult;
@@ -1992,5 +2080,6 @@
 
   if (window.__DIALOG_ONLY__) document.body.classList.add('expanded');
   updateComposer();
+  post({ type: 'loadDrafts' });
   post({ type: 'ready' });
 })();
