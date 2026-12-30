@@ -1829,7 +1829,7 @@
               const bubble = el('div', 'bubble');
               appendMarkdown(bubble, stripHcTag(entry.message.text));
               row.appendChild(bubble);
-              return markEnter(row, entry.key, false);
+              return markEnter(row, 'utext:' + entry.message.text, false);
             },
           });
           continue;
@@ -1866,13 +1866,15 @@
       for (const pending of pendingList) {
         items.push({
           key: `pending:${pending.id}`,
-          sig: `${pending.state}:${pending.text}`,
+          sig: `${pending.state}:${pending.silent ? 's' : 'q'}:${pending.text}`,
           build: () => {
-            const row = el('div', 'msg user pending');
+            const row = el('div', 'msg user' + (pending.silent ? '' : ' pending'));
             const bubble = el('div', 'bubble', pending.text);
-            bubble.appendChild(el('div', 'pending-tag', pending.state === 'sending' ? '发送中…' : '待发送'));
+            if (!pending.silent) {
+              bubble.appendChild(el('div', 'pending-tag', pending.state === 'sending' ? '发送中…' : '待发送'));
+            }
             row.appendChild(bubble);
-            return markEnter(row, `pending:${pending.id}`, false);
+            return markEnter(row, 'utext:' + pending.text, false);
           },
         });
       }
@@ -1974,8 +1976,9 @@
     const existing = pendingsFor(space.id).filter((pending) => pending.text === text).length;
     const targetCount = userTextCount(messages, text) + existing + 1;
     const id = ++sendSeq;
+    const queuedBehind = sending || space.status === 'working' || pendingsFor(space.id).length > 0;
     const list = pendingsFor(space.id).slice();
-    list.push({ id, text, state: 'sending', targetCount });
+    list.push({ id, text, state: 'sending', targetCount, silent: !queuedBehind });
     pendingBySpace.set(space.id, list);
     sending = true;
     composerErrorEl.hidden = true;
