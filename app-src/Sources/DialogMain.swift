@@ -33,6 +33,10 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private var chatGeneration = 0
     private var stateTimer: Timer?
     private var chatTimer: Timer?
+    private var liveTimer: Timer?
+    private var liveBusy = false
+    private var lastLiveJSON: String?
+    private var liveShown = false
     private var parentTimer: Timer?
     private var closing = false
 
@@ -219,6 +223,51 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
         RunLoop.main.add(chat, forMode: .common)
         chatTimer = chat
+
+        let live = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+            self?.pollLiveStream()
+        }
+        RunLoop.main.add(live, forMode: .common)
+        liveTimer = live
+    }
+
+    // 运行中的本机工作区：每 150ms 读一次 <session>.live 事件流（pi 扩展写入），推给页面实时渲染。
+    private func pollLiveStream() {
+        guard let space = selectedSpace() else { return }
+        let local = (space.machine ?? "").isEmpty
+        let working = space.status == "working"
+        guard local, working, let terminal = space.terminal, !terminal.isEmpty else {
+            pushLive(nil)
+            return
+        }
+        if liveBusy { return }
+        liveBusy = true
+        let spaceId = space.id
+        let cwd = lastState?.cwds[terminal] ?? ""
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            let message = cwd.isEmpty ? nil : self.backend.loadLiveStream(terminal: terminal, cwd: cwd)
+            DispatchQueue.main.async {
+                self.liveBusy = false
+                guard self.selectedSpaceId == spaceId else { return }
+                self.pushLive(message.map { (spaceId, $0) })
+            }
+        }
+    }
+
+    private func pushLive(_ live: (String, ChatMessageDTO)?) {
+        struct LivePayload: Codable {
+            let spaceId: String?
+            let message: ChatMessageDTO?
+        }
+        let payload = LivePayload(spaceId: live?.0, message: live?.1)
+        let json = Logic.encodeJSON(payload)
+        if json == lastLiveJSON { return }
+        lastLiveJSON = json
+        let nowShown = live != nil
+        evaluate("if (window.onLiveStream) window.onLiveStream(\(json));")
+        if liveShown && !nowShown { requestChat() }
+        liveShown = nowShown
     }
 
     // 运行中/等待确认每 1.5 秒刷对话；空闲和已完成 6 秒一次（远程每次刷新要 ssh），状态变化当拍立即刷。

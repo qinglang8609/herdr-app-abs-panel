@@ -333,6 +333,10 @@
   let startSelSpaceId = null;
   let startSelDirty = false;
   let starting = false;
+  let drafts = {};
+  let liveStream = null;
+  let lastPasteTarget = null;
+  let pendingStartText = '';
   let olderMessages = [];
   let olderSpaceId = null;
   let moreEarlier = null;
@@ -505,6 +509,7 @@
     if (!startMode) {
       if (starting) {
         starting = false;
+        pendingStartText = '';
         if (startInputEl) {
           startInputEl.disabled = false;
           startInputEl.placeholder = START_PLACEHOLDER;
@@ -521,12 +526,13 @@
       starting = false;
       if (startInputEl) {
         startInputEl.disabled = false;
-        startInputEl.value = '';
+        startInputEl.value = drafts[spaceId] || '';
         startInputEl.placeholder = START_PLACEHOLDER;
         startInputEl.style.height = '40px';
       }
       if (startErrorEl) startErrorEl.hidden = true;
       if (startInputEl) setTimeout(() => { if (isStartMode() && !startInputEl.disabled) startInputEl.focus(); }, 30);
+      if (startInputEl) autoGrowStart();
     } else if (!startSel && c && c.model && !startSelDirty) {
       startSel = { model: c.model, provider: c.modelProvider || '', thinking: c.thinking || '' };
     }
@@ -602,6 +608,91 @@
       : (ready ? '给这个工作区的 AI 发消息…' : '这个工作区没有运行中的 AI');
   }
 
+  let draftTimer = 0;
+  let draftPending = null;
+
+  function flushDraft() {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = 0;
+    }
+    if (!draftPending) return;
+    post({ type: 'saveDraft', spaceId: draftPending.spaceId, text: draftPending.text });
+    draftPending = null;
+  }
+
+  function saveCurrentDraft() {
+    const space = selectedSpace();
+    if (!space) return;
+    const el = space.terminal ? inputEl : startInputEl;
+    if (!el) return;
+    const text = el.value;
+    if (text) drafts[space.id] = text;
+    else delete drafts[space.id];
+    draftPending = { spaceId: space.id, text };
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = setTimeout(flushDraft, 220);
+  }
+
+  function applyDraftForSpace() {
+    const space = selectedSpace();
+    if (!space) return;
+    const text = drafts[space.id] || '';
+    if (space.terminal) {
+      if (inputEl && inputEl.value !== text) {
+        inputEl.value = text;
+        inputEl.style.height = '32px';
+        autoGrow();
+      }
+    } else if (startInputEl && startInputEl.value !== text) {
+      startInputEl.value = text;
+      autoGrowStart();
+    }
+    updateComposer();
+  }
+
+  function insertAtCursor(el, text) {
+    const startPos = el.selectionStart == null ? el.value.length : el.selectionStart;
+    const endPos = el.selectionEnd == null ? el.value.length : el.selectionEnd;
+    const before = el.value.slice(0, startPos);
+    const after = el.value.slice(endPos);
+    const lead = before && !/\s$/.test(before) ? ' ' : '';
+    const tail = after && !/^\s/.test(after) ? ' ' : '';
+    const inserted = lead + text + tail;
+    el.value = before + inserted + after;
+    const pos = (before + inserted).length;
+    if (el.setSelectionRange) el.setSelectionRange(pos, pos);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function onPasteImage(path) {
+    if (!path) return;
+    let el = lastPasteTarget;
+    if (el !== inputEl && el !== startInputEl) {
+      el = document.activeElement === startInputEl ? startInputEl : inputEl;
+    }
+    lastPasteTarget = null;
+    if (!el) return;
+    insertAtCursor(el, path);
+    if (el.focus) el.focus();
+  }
+
+  function handleImagePaste(event) {
+    const items = event.clipboardData && event.clipboardData.items;
+    if (!items) return;
+    let hasImage = false;
+    for (const item of items) {
+      if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+        hasImage = true;
+        break;
+      }
+    }
+    if (!hasImage) return;
+    event.preventDefault();
+    lastPasteTarget = event.target;
+    post({ type: 'pasteImage' });
+  }
+
   function autoGrowStart() {
     if (!startInputEl) return;
     startInputEl.style.height = '40px';
@@ -622,18 +713,25 @@
       thinking: (c && c.thinking) || '',
     };
     starting = true;
+    pendingStartText = text;
     startInputEl.disabled = true;
     startInputEl.placeholder = '正在启动 pi…';
     if (startErrorEl) startErrorEl.hidden = true;
     post({ type: 'startAgent', text, model: sel.model || '', provider: sel.provider || '', thinking: sel.thinking || '' });
     startInputEl.value = '';
     autoGrowStart();
+    saveCurrentDraft();
     setTimeout(() => {
       if (starting && isStartMode()) {
         starting = false;
         if (startInputEl) {
           startInputEl.disabled = false;
           startInputEl.placeholder = START_PLACEHOLDER;
+          if (!startInputEl.value && pendingStartText) {
+            startInputEl.value = pendingStartText;
+            autoGrowStart();
+            saveCurrentDraft();
+          }
         }
         if (startErrorEl) {
           startErrorEl.textContent = '启动超时，请查看 Herdr 终端';
@@ -650,6 +748,11 @@
       if (startInputEl) {
         startInputEl.disabled = false;
         startInputEl.placeholder = START_PLACEHOLDER;
+        if (!startInputEl.value && pendingStartText) {
+          startInputEl.value = pendingStartText;
+          autoGrowStart();
+          saveCurrentDraft();
+        }
         startInputEl.focus();
       }
       if (startErrorEl) {
@@ -673,6 +776,7 @@
     }
     if (previousSelection !== state.selectedSpaceId) {
       chat = null;
+      liveStream = null;
       lastChatRenderKey = '';
       pendingScroll = true;
       scrollOnChatLoad = true;
@@ -680,7 +784,10 @@
     document.getElementById('conn-error').textContent = state.error || '';
     renderSpaces();
     renderHeader();
-    if (previousSelection !== state.selectedSpaceId) renderChat();
+    if (previousSelection !== state.selectedSpaceId) {
+      renderChat();
+      applyDraftForSpace();
+    }
     updateComposer();
   }
 
@@ -1238,7 +1345,7 @@
     const head = el('button', 'think-head' + (active ? ' active' : ''));
     const top = el('span', 'tool-row-top');
     top.appendChild(iconEl('think', 'item-mark think-mark'));
-    top.appendChild(el('span', 'think-label' + (active ? ' shimmer' : ''), active ? '思考中...' : '已思考'));
+    top.appendChild(el('span', 'think-label' + (active ? ' active' : ''), active ? '思考中...' : '已思考'));
     head.appendChild(top);
     const excerpt = String(item.text || '').replace(/\s+/g, ' ').trim();
     if (excerpt) head.appendChild(el('span', 'tool-row-desc', excerpt));
@@ -1255,7 +1362,7 @@
     const head = el('button', 'tool-head ' + state);
     const top = el('span', 'tool-row-top');
     top.appendChild(iconEl(kind.icon, 'tool-icon'));
-    top.appendChild(el('span', 'tool-label' + (state === 'running' ? ' shimmer' : ''), kind.label));
+    top.appendChild(el('span', 'tool-label', kind.label));
     if (state === 'error') top.appendChild(el('span', 'tool-state-tag', '失败'));
     head.appendChild(top);
     if (call.summary) head.appendChild(el('span', 'tool-row-desc', call.summary));
@@ -1289,7 +1396,7 @@
     head.type = 'button';
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
     head.appendChild(iconEl('run', 'item-mark tool-group-icon'));
-    head.appendChild(el('span', 'tool-group-phrase' + (groupRunning ? ' shimmer' : ''), joinPast(phrases)));
+    head.appendChild(el('span', 'tool-group-phrase', joinPast(phrases)));
     head.appendChild(el('span', 'item-caret', '›'));
     const body = el('div', 'item-body tool-group-body');
     body.hidden = !open;
@@ -1309,7 +1416,7 @@
   function liveThinkRowEl() {
     const row = el('div', 'think-head live');
     row.appendChild(iconEl('think', 'item-mark think-mark'));
-    row.appendChild(el('span', 'think-label shimmer', '思考中...'));
+    row.appendChild(el('span', 'think-label active', '思考中...'));
     return row;
   }
 
@@ -1445,7 +1552,7 @@
     const pendingList = pendingBySpace.get(state.selectedSpaceId) || [];
     const questionnaires = currentChat ? (currentChat.questionnaires || []) : [];
     const pendingKey = pendingList.map((p) => [p.id, p.state]);
-    const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, currentChat, pendingKey, olderMessages.length, moreEarlier]);
+    const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, currentChat, pendingKey, olderMessages.length, moreEarlier, liveStream]);
     if (key === lastChatRenderKey && !pendingScroll) return;
     // 拖选或已选中消息文字时不重建 DOM，免得选中被清掉/串成全选；等松开且选中消失再补渲染。
     if (renderedSpaceId === state.selectedSpaceId && (pointerDown || messageSelectionActive())) {
@@ -1460,7 +1567,9 @@
     const nearBottom = messagesEl.children.length === 0
       || (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80);
     const liveMessages = space && space.terminal && currentChat ? currentChat.messages : [];
-    const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages;
+    const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages.slice();
+    const liveUsable = Boolean(liveStream && currentChat && liveStream.role === 'assistant');
+    if (liveUsable) messages.push(liveStream);
     const working = Boolean(space && space.status === 'working');
 
     // 组装渲染项：每项带稳定 key 与签名，签名没变的复用旧节点（增量更新，不整块重建）。
@@ -1578,7 +1687,7 @@
         const pendingTools = parts.some((part) => part.type === 'tool' && part.call.state === 'pending');
         const liveThink = entry.running && (!lastPart || lastPart.type !== 'thinking') && !pendingTools;
         const partsSig = parts.map((part) => part.type === 'thinking'
-          ? 'k:' + part.key
+          ? 'k:' + part.key + ':' + (part.text || '').length
           : 't:' + (part.call.id || part.call.name) + ':' + part.call.state + ':' + (part.call.output || '').length).join('|');
         items.push({
           key: entry.key,
@@ -1599,7 +1708,7 @@
           },
         });
       }
-      if (working && !hasRunningGroup && (!lastMessage || lastMessage.role === 'user' || entries.every((entry) => entry.type !== 'activity'))) {
+      if (working && !hasRunningGroup && !liveUsable && (!lastMessage || lastMessage.role === 'user' || entries.every((entry) => entry.type !== 'activity'))) {
         items.push({
           key: 'live-turn',
           sig: 'live',
@@ -1705,6 +1814,7 @@
     pendingSend = { id, terminal: space.terminal, text, spaceId: space.id };
     inputEl.value = '';
     autoGrow();
+    saveCurrentDraft();
     pendingScroll = true;
     renderChat();
     updateComposer();
@@ -1732,6 +1842,7 @@
       if (inputEl && space && space.id === pending.spaceId && !inputEl.value) {
         inputEl.value = pending.text;
         autoGrow();
+        saveCurrentDraft();
       }
       composerErrorEl.textContent = '发送失败：' + (result.error || '未知错误');
       composerErrorEl.hidden = false;
@@ -1775,7 +1886,7 @@
     });
   });
 
-  document.getElementById('close-btn').addEventListener('click', () => post({ type: 'closeDialog' }));
+  document.getElementById('close-btn').addEventListener('click', () => { flushDraft(); post({ type: 'closeDialog' }); });
 
   const toggleWorkspacePopover = (event) => {
     event.stopPropagation();
@@ -1813,7 +1924,9 @@
     startInputEl.addEventListener('input', () => {
       autoGrowStart();
       if (startErrorEl) startErrorEl.hidden = true;
+      saveCurrentDraft();
     });
+    startInputEl.addEventListener('paste', handleImagePaste);
     startInputEl.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -1918,6 +2031,9 @@
   document.addEventListener('pointerup', releasePointer);
   document.addEventListener('pointercancel', releasePointer);
   window.addEventListener('blur', releasePointer);
+  window.addEventListener('pagehide', flushDraft);
+  window.addEventListener('beforeunload', flushDraft);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushDraft(); });
   document.addEventListener('selectionchange', () => {
     if (!pendingChatRender || pointerDown || messageSelectionActive()) return;
     pendingChatRender = false;
@@ -1928,7 +2044,9 @@
     autoGrow();
     composerErrorEl.hidden = true;
     updateComposer();
+    saveCurrentDraft();
   });
+  inputEl.addEventListener('paste', handleImagePaste);
   inputEl.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -1951,7 +2069,10 @@
       if (metaOpen) closeMetaPopover();
       else if (todoOpen) closeTodoPopover();
       else if (popoverOpen) closePopover();
-      else post({ type: 'closeDialog' });
+      else {
+        flushDraft();
+        post({ type: 'closeDialog' });
+      }
     }
   });
 
@@ -1981,7 +2102,28 @@
   }
 
   window.onEarlier = onEarlier;
+  window.onLiveStream = (payload) => {
+    let next = null;
+    if (payload && payload.message) {
+      const space = selectedSpace();
+      if (space && payload.spaceId === space.id) next = payload.message;
+    }
+    const prevJson = liveStream ? JSON.stringify(liveStream) : '';
+    const nextJson = next ? JSON.stringify(next) : '';
+    if (prevJson === nextJson) return;
+    liveStream = next;
+    renderChat();
+  };
   window.onStartResult = onStartResult;
+  window.onPasteImage = onPasteImage;
+  window.onDrafts = (obj) => {
+    const saved = (obj && typeof obj === 'object') ? obj : {};
+    drafts = Object.assign({}, saved, drafts);
+    const space = selectedSpace();
+    const el = space ? (space.terminal ? inputEl : startInputEl) : null;
+    if (!el || !el.value) applyDraftForSpace();
+    else saveCurrentDraft();
+  };
   window.applyState = applyState;
   window.applyChat = applyChat;
   window.onSendResult = onSendResult;
@@ -1992,5 +2134,6 @@
 
   if (window.__DIALOG_ONLY__) document.body.classList.add('expanded');
   updateComposer();
+  post({ type: 'loadDrafts' });
   post({ type: 'ready' });
 })();

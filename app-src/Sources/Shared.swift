@@ -268,6 +268,111 @@ final class Backend {
         return (models, model, provider, thinking)
     }
 
+    // ── 流式：读 pi 扩展写到会话旁边的 <session>.live 事件流 ──
+    private struct LiveStreamState {
+        var offset: UInt64 = 0
+        var text: String = ""
+        var thinking: String = ""
+        var toolOrder: [String] = []
+        var tools: [String: ToolCallDTO] = [:]
+    }
+    private var liveStreamStates: [String: LiveStreamState] = [:]
+    private var liveSessionPaths: [String: (at: Date, url: URL)] = [:]
+
+    private func latestLocalSessionFile(slug: String) -> URL? {
+        let dir = home.appendingPathComponent(".pi/agent/sessions").appendingPathComponent(slug)
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        let files = ((try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? [])
+            .filter { $0.pathExtension == "jsonl" }
+        return files.max(by: { lhs, rhs in
+            let ld = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let rd = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return ld < rd
+        })
+    }
+
+    private func applyStreamEvent(_ obj: [String: Any], to state: inout LiveStreamState) {
+        let t = obj["t"] as? String ?? ""
+        switch t {
+        case "msg_start":
+            state.text = ""; state.thinking = ""; state.toolOrder = []; state.tools = [:]
+        case "delta":
+            let kind = obj["k"] as? String ?? ""
+            let delta = obj["d"] as? String ?? ""
+            if kind == "thinking" { state.thinking += delta } else if kind == "text" { state.text += delta }
+        case "tool":
+            let phase = obj["ph"] as? String ?? ""
+            let id = obj["id"] as? String ?? ""
+            if phase == "start" {
+                let name = obj["name"] as? String ?? "tool"
+                let args = obj["args"] as? [String: Any]
+                let tool = ToolCallDTO(id: id, name: name, summary: Logic.toolSummary(args),
+                                       state: "pending", detail: Logic.toolDetail(args), output: "")
+                if !state.toolOrder.contains(id) { state.toolOrder.append(id) }
+                state.tools[id] = tool
+            } else if phase == "end", let cur = state.tools[id] {
+                let err = (obj["err"] as? Bool) ?? false
+                state.tools[id] = ToolCallDTO(id: cur.id, name: cur.name, summary: cur.summary,
+                                              state: err ? "error" : "done", detail: cur.detail, output: cur.output)
+            }
+        case "agent":
+            if (obj["ph"] as? String) == "settled" {
+                state.text = ""; state.thinking = ""; state.toolOrder = []; state.tools = [:]
+            }
+        default:
+            break
+        }
+    }
+
+    func loadLiveStream(terminal: String, cwd: String) -> ChatMessageDTO? {
+        let effectiveCwd = foregroundCwd(terminal: terminal, fallback: cwd)
+        let slug = Logic.piSlug(forCwd: effectiveCwd)
+        let latest: URL
+        if let cached = liveSessionPaths[slug], Date().timeIntervalSince(cached.at) < 2 {
+            latest = cached.url
+        } else if let found = latestLocalSessionFile(slug: slug) {
+            liveSessionPaths[slug] = (Date(), found)
+            latest = found
+        } else {
+            return nil
+        }
+        let path = latest.path + ".live"
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let size = attrs[.size] as? UInt64 else {
+            liveStreamStates[path] = nil
+            return nil
+        }
+        var state = liveStreamStates[path] ?? LiveStreamState()
+        if size < state.offset { state = LiveStreamState() }
+        if size > state.offset, let fh = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) {
+            try? fh.seek(toOffset: state.offset)
+            let data = fh.readDataToEndOfFile()
+            try? fh.close()
+            if let lastNL = data.lastIndex(of: 0x0A) {
+                let complete = data.subdata(in: data.startIndex..<data.index(after: lastNL))
+                state.offset += UInt64(complete.count)
+                for line in complete.split(separator: UInt8(ascii: "\n")) where !line.isEmpty {
+                    guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+                    applyStreamEvent(obj, to: &state)
+                }
+            }
+        }
+        liveStreamStates[path] = state
+        guard !state.text.isEmpty || !state.thinking.isEmpty || !state.toolOrder.isEmpty else { return nil }
+        var blocks: [ChatBlockDTO] = []
+        let think = Logic.clip(state.thinking, 3500)
+        if !think.isEmpty { blocks.append(ChatBlockDTO(type: "thinking", text: think, tool: nil)) }
+        let text = Logic.clip(state.text, 12000)
+        if !text.isEmpty { blocks.append(ChatBlockDTO(type: "text", text: text, tool: nil)) }
+        for id in state.toolOrder {
+            if let tool = state.tools[id] { blocks.append(ChatBlockDTO(type: "tool", text: nil, tool: tool)) }
+        }
+        guard !blocks.isEmpty else { return nil }
+        return ChatMessageDTO(id: "live-stream", role: "assistant", text: text, blocks: blocks,
+                              ts: Int(Date().timeIntervalSince1970 * 1000), kind: nil)
+    }
+
     private func chatDTO(spaceId: String, terminal: String, status: String?, session: PiSessionDTO, machine: String?) -> ChatDTO {
         ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
                 messages: session.messages, questionnaires: session.questionnaires, error: nil,

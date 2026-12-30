@@ -334,6 +334,7 @@
   let startSelDirty = false;
   let starting = false;
   let drafts = {};
+  let liveStream = null;
   let lastPasteTarget = null;
   let pendingStartText = '';
   let olderMessages = [];
@@ -775,6 +776,7 @@
     }
     if (previousSelection !== state.selectedSpaceId) {
       chat = null;
+      liveStream = null;
       lastChatRenderKey = '';
       pendingScroll = true;
       scrollOnChatLoad = true;
@@ -1550,7 +1552,7 @@
     const pendingList = pendingBySpace.get(state.selectedSpaceId) || [];
     const questionnaires = currentChat ? (currentChat.questionnaires || []) : [];
     const pendingKey = pendingList.map((p) => [p.id, p.state]);
-    const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, currentChat, pendingKey, olderMessages.length, moreEarlier]);
+    const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, currentChat, pendingKey, olderMessages.length, moreEarlier, liveStream]);
     if (key === lastChatRenderKey && !pendingScroll) return;
     // 拖选或已选中消息文字时不重建 DOM，免得选中被清掉/串成全选；等松开且选中消失再补渲染。
     if (renderedSpaceId === state.selectedSpaceId && (pointerDown || messageSelectionActive())) {
@@ -1565,7 +1567,9 @@
     const nearBottom = messagesEl.children.length === 0
       || (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80);
     const liveMessages = space && space.terminal && currentChat ? currentChat.messages : [];
-    const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages;
+    const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages.slice();
+    const liveUsable = Boolean(liveStream && currentChat && liveStream.role === 'assistant');
+    if (liveUsable) messages.push(liveStream);
     const working = Boolean(space && space.status === 'working');
 
     // 组装渲染项：每项带稳定 key 与签名，签名没变的复用旧节点（增量更新，不整块重建）。
@@ -1683,7 +1687,7 @@
         const pendingTools = parts.some((part) => part.type === 'tool' && part.call.state === 'pending');
         const liveThink = entry.running && (!lastPart || lastPart.type !== 'thinking') && !pendingTools;
         const partsSig = parts.map((part) => part.type === 'thinking'
-          ? 'k:' + part.key
+          ? 'k:' + part.key + ':' + (part.text || '').length
           : 't:' + (part.call.id || part.call.name) + ':' + part.call.state + ':' + (part.call.output || '').length).join('|');
         items.push({
           key: entry.key,
@@ -1704,7 +1708,7 @@
           },
         });
       }
-      if (working && !hasRunningGroup && (!lastMessage || lastMessage.role === 'user' || entries.every((entry) => entry.type !== 'activity'))) {
+      if (working && !hasRunningGroup && !liveUsable && (!lastMessage || lastMessage.role === 'user' || entries.every((entry) => entry.type !== 'activity'))) {
         items.push({
           key: 'live-turn',
           sig: 'live',
@@ -2098,6 +2102,18 @@
   }
 
   window.onEarlier = onEarlier;
+  window.onLiveStream = (payload) => {
+    let next = null;
+    if (payload && payload.message) {
+      const space = selectedSpace();
+      if (space && payload.spaceId === space.id) next = payload.message;
+    }
+    const prevJson = liveStream ? JSON.stringify(liveStream) : '';
+    const nextJson = next ? JSON.stringify(next) : '';
+    if (prevJson === nextJson) return;
+    liveStream = next;
+    renderChat();
+  };
   window.onStartResult = onStartResult;
   window.onPasteImage = onPasteImage;
   window.onDrafts = (obj) => {
