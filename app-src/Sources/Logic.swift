@@ -120,6 +120,11 @@ struct EarlierDTO: Codable {
     let hasEarlier: Bool
 }
 
+struct FileCompletionsDTO: Codable {
+    let spaceId: String
+    let files: [String]
+}
+
 struct StartResultDTO: Codable {
     let ok: Bool
     let error: String

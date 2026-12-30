@@ -290,6 +290,7 @@
   const minimapEl = document.getElementById('minimap');
   const minimapPopover = document.getElementById('minimap-popover');
   const newMsgBtn = document.getElementById('new-msg-btn');
+  const suggestEl = document.getElementById('suggest');
   const startViewEl = document.getElementById('start-view');
   const startTitleEl = document.getElementById('start-title');
   const startInputEl = document.getElementById('start-input');
@@ -693,6 +694,172 @@
     post({ type: 'pasteImage' });
   }
 
+  const SLASH_COMMANDS = [
+    { name: 'model', desc: '切换模型', hint: '<provider/model>' },
+    { name: 'thinking', desc: '设置思考强度', hint: '<level>' },
+    { name: 'settings', desc: '打开设置' },
+    { name: 'scoped-models', desc: '启用/禁用 Ctrl+P 循环的模型' },
+    { name: 'compact', desc: '压缩上下文' },
+    { name: 'new', desc: '开始新会话' },
+    { name: 'resume', desc: '恢复其他会话' },
+    { name: 'session', desc: '会话信息与统计' },
+    { name: 'name', desc: '设置会话显示名' },
+    { name: 'tree', desc: '在会话树中导航' },
+    { name: 'fork', desc: '从之前的消息分叉' },
+    { name: 'clone', desc: '复制当前会话' },
+    { name: 'copy', desc: '复制最后一条回复' },
+    { name: 'export', desc: '导出会话' },
+    { name: 'import', desc: '导入 JSONL 会话' },
+    { name: 'share', desc: '分享会话' },
+    { name: 'login', desc: '配置模型凭证', hint: '<provider>' },
+    { name: 'logout', desc: '移除凭证', hint: '<provider>' },
+    { name: 'trust', desc: '保存项目信任决定' },
+    { name: 'reload', desc: '重载扩展、技能与主题' },
+    { name: 'changelog', desc: '查看更新日志' },
+    { name: 'hotkeys', desc: '查看快捷键' },
+    { name: 'bug', desc: '反馈问题', hint: '<description>' },
+    { name: 'quit', desc: '退出 pi' },
+  ];
+  let suggest = null;
+  const fileCache = {};
+  let filePending = null;
+
+  function closeSuggest() {
+    if (suggestEl) suggestEl.hidden = true;
+    suggest = null;
+  }
+
+  function renderSuggest() {
+    if (!suggestEl || !suggest) return;
+    suggestEl.textContent = '';
+    suggest.items.forEach((item, index) => {
+      const row = el('button', 'suggest-row' + (index === suggest.index ? ' selected' : ''));
+      row.type = 'button';
+      row.appendChild(el('span', 'suggest-name', item.label));
+      if (item.desc) row.appendChild(el('span', 'suggest-desc', item.desc));
+      row.addEventListener('mousedown', (event) => event.preventDefault());
+      row.addEventListener('mousemove', () => {
+        if (!suggest || suggest.index === index) return;
+        suggest.index = index;
+        renderSuggest();
+      });
+      row.addEventListener('click', () => {
+        if (!suggest) return;
+        suggest.index = index;
+        applySuggest();
+      });
+      suggestEl.appendChild(row);
+    });
+    const selected = suggestEl.children[suggest.index];
+    if (selected && selected.scrollIntoView) selected.scrollIntoView({ block: 'nearest' });
+  }
+
+  function showSuggest(kind, items, start, el) {
+    suggest = { kind, items, index: 0, start, el };
+    if (!suggestEl) return;
+    suggestEl.hidden = false;
+    positionPopoverAbove(suggestEl, el);
+    renderSuggest();
+  }
+
+  function matchFiles(files, query) {
+    const q = (query || '').toLowerCase();
+    if (!q) return files.slice(0, 20);
+    const starts = [];
+    const contains = [];
+    for (const file of files) {
+      const lower = file.toLowerCase();
+      const base = lower.split('/').pop() || lower;
+      if (lower.startsWith(q) || base.startsWith(q)) starts.push(file);
+      else if (lower.includes(q)) contains.push(file);
+      if (starts.length + contains.length > 80) break;
+    }
+    return starts.concat(contains).slice(0, 20);
+  }
+
+  function updateSuggest(el) {
+    if (!el || el.disabled) { closeSuggest(); return; }
+    const pos = el.selectionStart == null ? el.value.length : el.selectionStart;
+    if (el.selectionEnd !== pos) { closeSuggest(); return; }
+    const value = el.value;
+    if (el === inputEl) {
+      const m = /^\/([A-Za-z0-9_-]*)$/.exec(value);
+      if (m) {
+        const q = m[1].toLowerCase();
+        const items = SLASH_COMMANDS
+          .filter((c) => c.name.startsWith(q))
+          .slice(0, 12)
+          .map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name, desc: c.desc + (c.hint ? ' ' + c.hint : '') }));
+        if (items.length) { showSuggest('slash', items, 0, el); return; }
+        closeSuggest();
+        return;
+      }
+    }
+    const before = value.slice(0, pos);
+    const at = before.lastIndexOf('@');
+    if (at >= 0 && (at === 0 || /\s/.test(before[at - 1]))) {
+      const query = before.slice(at + 1);
+      if (!/\s/.test(query)) {
+        const space = selectedSpace();
+        if (space) {
+          const files = fileCache[space.id];
+          if (files) {
+            const items = matchFiles(files, query).map((f) => ({ value: '@' + f + ' ', label: f, desc: '' }));
+            if (items.length) { showSuggest('file', items, at, el); return; }
+          } else if (filePending !== space.id) {
+            filePending = space.id;
+            post({ type: 'completeFiles', spaceId: space.id });
+          }
+        }
+      }
+    }
+    closeSuggest();
+  }
+
+  function handleSuggestKey(event, el) {
+    if (!suggest || suggest.el !== el) return false;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      suggest.index = (suggest.index + 1) % suggest.items.length;
+      renderSuggest();
+      return true;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      suggest.index = (suggest.index - 1 + suggest.items.length) % suggest.items.length;
+      renderSuggest();
+      return true;
+    }
+    if (event.key === 'Tab' || (event.key === 'Enter' && !event.isComposing)) {
+      event.preventDefault();
+      applySuggest();
+      return true;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSuggest();
+      return true;
+    }
+    return false;
+  }
+
+  function applySuggest() {
+    if (!suggest) return;
+    const { el, items, index, start } = suggest;
+    const item = items[index];
+    if (!item) { closeSuggest(); return; }
+    const pos = el.selectionStart == null ? el.value.length : el.selectionStart;
+    const before = el.value.slice(0, start);
+    const after = el.value.slice(pos);
+    el.value = before + item.value + after;
+    const caret = before.length + item.value.length;
+    if (el.setSelectionRange) el.setSelectionRange(caret, caret);
+    closeSuggest();
+    if (el.focus) el.focus();
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
   function autoGrowStart() {
     if (!startInputEl) return;
     startInputEl.style.height = '40px';
@@ -777,6 +944,7 @@
     if (previousSelection !== state.selectedSpaceId) {
       chat = null;
       liveStream = null;
+      closeSuggest();
       lastChatRenderKey = '';
       pendingScroll = true;
       scrollOnChatLoad = true;
@@ -1925,9 +2093,11 @@
       autoGrowStart();
       if (startErrorEl) startErrorEl.hidden = true;
       saveCurrentDraft();
+      updateSuggest(startInputEl);
     });
     startInputEl.addEventListener('paste', handleImagePaste);
     startInputEl.addEventListener('keydown', (event) => {
+      if (handleSuggestKey(event, startInputEl)) return;
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
         submitStart();
@@ -1951,6 +2121,7 @@
   });
 
   document.addEventListener('pointerdown', (event) => {
+    if (suggest && !event.target.closest('#suggest') && event.target !== suggest.el) closeSuggest();
     if (metaOpen && !event.target.closest('#meta-popover') && !event.target.closest('#model-btn') && !event.target.closest('#thinking-btn') && !event.target.closest('#start-model-btn') && !event.target.closest('#start-thinking-btn')) {
       closeMetaPopover();
     }
@@ -2045,9 +2216,11 @@
     composerErrorEl.hidden = true;
     updateComposer();
     saveCurrentDraft();
+    updateSuggest(inputEl);
   });
   inputEl.addEventListener('paste', handleImagePaste);
   inputEl.addEventListener('keydown', (event) => {
+    if (handleSuggestKey(event, inputEl)) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       sendMessage();
@@ -2102,6 +2275,13 @@
   }
 
   window.onEarlier = onEarlier;
+  window.onFileCompletions = (payload) => {
+    if (!payload) return;
+    filePending = null;
+    if (payload.spaceId) fileCache[payload.spaceId] = payload.files || [];
+    const ae = document.activeElement;
+    if (ae === inputEl || ae === startInputEl) updateSuggest(ae);
+  };
   window.onLiveStream = (payload) => {
     let next = null;
     if (payload && payload.message) {

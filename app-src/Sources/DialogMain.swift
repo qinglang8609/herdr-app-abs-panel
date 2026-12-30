@@ -575,6 +575,22 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 let json = Logic.encodeJSON(url.path)
                 evaluate("if (window.onPasteImage) window.onPasteImage(\(json));")
             }
+        case "completeFiles":
+            let spaceId = body["spaceId"] as? String ?? ""
+            guard let space = selectedSpace(), space.id == spaceId,
+                  let terminal = space.terminal, !terminal.isEmpty else { return }
+            let cwd = lastState?.cwds[terminal] ?? (space.folder ?? "")
+            guard !cwd.isEmpty else { return }
+            let machine = space.machine
+            workQueue.async { [weak self] in
+                guard let self = self else { return }
+                let files = self.backend.listFiles(cwd: cwd, machine: machine)
+                let payload = FileCompletionsDTO(spaceId: spaceId, files: files)
+                let json = Logic.encodeJSON(payload)
+                DispatchQueue.main.async {
+                    self.evaluate("if (window.onFileCompletions) window.onFileCompletions(\(json));")
+                }
+            }
         case "copy":
             let text = body["text"] as? String ?? ""
             if !text.isEmpty {

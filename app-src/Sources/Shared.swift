@@ -373,6 +373,52 @@ final class Backend {
                               ts: Int(Date().timeIntervalSince1970 * 1000), kind: nil)
     }
 
+    private var filesCache: [String: (at: Date, files: [String])] = [:]
+
+    // @ 补全用的文件清单：优先 git ls-files（respect .gitignore），没有 git 就浅层枚举。
+    func listFiles(cwd: String, machine: String?) -> [String] {
+        let trimmed = cwd.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let base = cwd.hasPrefix("/") ? "/" + trimmed : trimmed
+        guard !base.isEmpty else { return [] }
+        let key = "\(machine ?? "")|\(base)"
+        if let cached = filesCache[key], Date().timeIntervalSince(cached.at) < 8 { return cached.files }
+        var files: [String] = []
+        if let machine = machine, !machine.isEmpty {
+            let script = "cd \(shellQuote(base)) 2>/dev/null && git ls-files -co --exclude-standard 2>/dev/null | head -800"
+            let r = runProcess(hc, ["exec", "--on", machine, script], timeout: 8)
+            if r.code == 0 {
+                files = String(decoding: r.out, as: UTF8.self).split(separator: "\n").map(String.init)
+            }
+        } else {
+            let r = runProcess("/usr/bin/git", ["-C", base, "ls-files", "-co", "--exclude-standard"], timeout: 6)
+            if r.code == 0 {
+                files = String(decoding: r.out, as: UTF8.self).split(separator: "\n").map(String.init)
+            }
+            if files.isEmpty, let en = FileManager.default.enumerator(
+                at: URL(fileURLWithPath: base),
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
+                var count = 0
+                let baseSlash = base.hasSuffix("/") ? base : base + "/"
+                for case let url as URL in en {
+                    let path = url.path
+                    let rel = path.hasPrefix(baseSlash) ? String(path.dropFirst(baseSlash.count)) : path
+                    let parts = rel.split(separator: "/")
+                    if parts.contains("node_modules") || parts.contains(".git") || parts.count > 3 {
+                        if url.hasDirectoryPath { en.skipDescendants() }
+                        continue
+                    }
+                    files.append(rel)
+                    count += 1
+                    if count >= 800 { break }
+                }
+            }
+        }
+        files = Array(files.prefix(2000))
+        filesCache[key] = (Date(), files)
+        return files
+    }
+
     private func chatDTO(spaceId: String, terminal: String, status: String?, session: PiSessionDTO, machine: String?) -> ChatDTO {
         ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
                 messages: session.messages, questionnaires: session.questionnaires, error: nil,
