@@ -70,6 +70,11 @@ textarea {
   font-family: inherit;
 }
 
+button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 /* ── 对话卡片 ─────────────────────────────── */
 
 .card {
@@ -299,7 +304,6 @@ body.expanded.closing .card {
 /* ── 无 pi 工作区的开始页 ─────────────────── */
 
 .start-view {
-  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -374,14 +378,11 @@ body.expanded.closing .card {
 
 /* 左下角的工作区切换：纯文字，无背景无描边 */
 .start-workspace-btn {
-  position: absolute;
-  left: 10px;
-  bottom: 6px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 24px;
-  padding: 0 6px;
+  padding: 0 4px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -928,13 +929,8 @@ body.start-mode .composer {
   font-size: var(--text-row);
 }
 
-.think-label.shimmer {
-  color: transparent;
-  background: linear-gradient(90deg, rgba(229, 192, 123, 0.35) 0%, var(--working) 45%, rgba(229, 192, 123, 0.35) 90%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: shimmer-slide 1.8s linear infinite;
+.think-label.active {
+  color: var(--working);
 }
 
 @keyframes shimmer-slide {
@@ -1014,11 +1010,12 @@ body.start-mode .composer {
   animation: dot-pulse 1.1s ease-in-out infinite;
 }
 
-.tool-head.running .tool-label.shimmer,
-.tool-group.running .tool-group-phrase.shimmer,
-.tool-group-head:hover .tool-group-phrase.shimmer,
-.process-group.running .process-label.shimmer,
-.think-head.active .think-label.shimmer {
+.tool-group.running .tool-group-phrase {
+  color: var(--working);
+}
+
+/* 只有「处理中…」带黄色流光，其余运行中文字固定黄色 */
+.process-group.running .process-label.shimmer {
   color: transparent;
   background: linear-gradient(90deg, rgba(229, 192, 123, 0.35) 0%, var(--working) 45%, rgba(229, 192, 123, 0.35) 90%);
   background-size: 220% 100%;
