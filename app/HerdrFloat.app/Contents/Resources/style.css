@@ -299,6 +299,7 @@ body.expanded.closing .card {
 /* ── 无 pi 工作区的开始页 ─────────────────── */
 
 .start-view {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -371,6 +372,30 @@ body.expanded.closing .card {
   min-width: 0;
 }
 
+/* 左下角的工作区切换：纯文字，无背景无描边 */
+.start-workspace-btn {
+  position: absolute;
+  left: 10px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+.start-workspace-btn:hover,
+.start-workspace-btn[aria-expanded="true"] {
+  background: transparent;
+  color: var(--fg);
+}
+
 .start-error {
   max-width: 520px;
   color: var(--blocked);
@@ -387,9 +412,8 @@ body.start-mode .composer {
 }
 
 body.start-mode .workspace-popover {
-  left: 50%;
-  margin-left: -125px;
-  bottom: 96px;
+  left: 10px;
+  bottom: 40px;
 }
 
 .meta-popover.start {
@@ -988,6 +1012,27 @@ body.start-mode .workspace-popover {
 
 .tool-head.running .tool-icon {
   animation: dot-pulse 1.1s ease-in-out infinite;
+}
+
+.think-head.live .think-mark,
+.think-head.active .think-mark {
+  color: var(--working);
+  animation: dot-pulse 1.1s ease-in-out infinite;
+}
+
+.tool-group.running .tool-group-icon {
+  color: var(--working);
+  animation: dot-pulse 1.1s ease-in-out infinite;
+}
+
+.tool-label.shimmer,
+.tool-group-phrase.shimmer {
+  color: transparent;
+  background: linear-gradient(90deg, rgba(229, 192, 123, 0.35) 0%, var(--working) 45%, rgba(229, 192, 123, 0.35) 90%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: shimmer-slide 1.8s linear infinite;
 }
 
 .tool-head.pending .tool-icon {
@@ -1848,6 +1893,9 @@ body.start-mode .workspace-popover {
   .input-wrap.status-error::after { animation: none; opacity: 0.8; }
   .shimmer,
   .tool-head.running .tool-icon,
+  .tool-group.running .tool-group-icon,
+  .think-head.live .think-mark,
+  .think-head.active .think-mark,
   .process-mark,
   .agent-spin { animation: none !important; }
   .enter { animation: none; }

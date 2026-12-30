@@ -1014,6 +1014,27 @@ body.start-mode .workspace-popover {
   animation: dot-pulse 1.1s ease-in-out infinite;
 }
 
+.think-head.live .think-mark,
+.think-head.active .think-mark {
+  color: var(--working);
+  animation: dot-pulse 1.1s ease-in-out infinite;
+}
+
+.tool-group.running .tool-group-icon {
+  color: var(--working);
+  animation: dot-pulse 1.1s ease-in-out infinite;
+}
+
+.tool-label.shimmer,
+.tool-group-phrase.shimmer {
+  color: transparent;
+  background: linear-gradient(90deg, rgba(229, 192, 123, 0.35) 0%, var(--working) 45%, rgba(229, 192, 123, 0.35) 90%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: shimmer-slide 1.8s linear infinite;
+}
+
 .tool-head.pending .tool-icon {
   opacity: 0.55;
 }
@@ -1872,6 +1893,9 @@ body.start-mode .workspace-popover {
   .input-wrap.status-error::after { animation: none; opacity: 0.8; }
   .shimmer,
   .tool-head.running .tool-icon,
+  .tool-group.running .tool-group-icon,
+  .think-head.live .think-mark,
+  .think-head.active .think-mark,
   .process-mark,
   .agent-spin { animation: none !important; }
   .enter { animation: none; }

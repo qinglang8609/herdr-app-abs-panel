@@ -509,7 +509,7 @@
     } else if (!startSel && c && c.model && !startSelDirty) {
       startSel = { model: c.model, provider: c.modelProvider || '', thinking: c.thinking || '' };
     }
-    if (startTitleEl) startTitleEl.textContent = space.name || '未命名';
+    if (startTitleEl) startTitleEl.textContent = '工作区-' + (space.name || '未命名');
     if (startWsNameEl) startWsNameEl.textContent = `工作区 · ${space.name || '未命名'}`;
   }
 
@@ -1210,7 +1210,7 @@
   }
 
   function thinkItemEl(item, active) {
-    const head = el('button', 'think-head');
+    const head = el('button', 'think-head' + (active ? ' active' : ''));
     const top = el('span', 'tool-row-top');
     top.appendChild(iconEl('think', 'item-mark think-mark'));
     top.appendChild(el('span', 'think-label' + (active ? ' shimmer' : ''), active ? '思考中...' : '已思考'));
@@ -1230,7 +1230,7 @@
     const head = el('button', 'tool-head ' + state);
     const top = el('span', 'tool-row-top');
     top.appendChild(iconEl(kind.icon, 'tool-icon'));
-    top.appendChild(el('span', 'tool-label', kind.label));
+    top.appendChild(el('span', 'tool-label' + (state === 'running' ? ' shimmer' : ''), kind.label));
     if (state === 'error') top.appendChild(el('span', 'tool-state-tag', '失败'));
     head.appendChild(top);
     if (call.summary) head.appendChild(el('span', 'tool-row-desc', call.summary));
@@ -1258,12 +1258,13 @@
     }
     const key = 'tools:' + (run[0].call.id || run[0].call.name);
     const open = itemToggles.has(key) ? itemToggles.get(key) : turnRunning;
-    const group = el('div', 'item tool-group' + (open ? ' open' : ''));
+    const groupRunning = turnRunning && run.some((item) => item.call.state === 'pending');
+    const group = el('div', 'item tool-group' + (open ? ' open' : '') + (groupRunning ? ' running' : ''));
     const head = el('button', 'tool-group-head item-head');
     head.type = 'button';
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
     head.appendChild(iconEl('run', 'item-mark tool-group-icon'));
-    head.appendChild(el('span', 'tool-group-phrase', joinPast(phrases)));
+    head.appendChild(el('span', 'tool-group-phrase' + (groupRunning ? ' shimmer' : ''), joinPast(phrases)));
     head.appendChild(el('span', 'item-caret', '›'));
     const body = el('div', 'item-body tool-group-body');
     body.hidden = !open;
