@@ -368,7 +368,7 @@
     workspaceAnchor = anchor || workspaceBtn;
     popoverOpen = true;
     workspacePopover.hidden = false;
-    positionPopoverAbove(workspacePopover, workspaceAnchor);
+    positionPopoverAbove(workspacePopover, workspaceAnchor, 240);
     workspaceBtn.setAttribute('aria-expanded', 'true');
     if (startWorkspaceBtn) startWorkspaceBtn.setAttribute('aria-expanded', 'true');
     renderSpaces();
@@ -419,13 +419,13 @@
   }
 
   // 弹出菜单统一贴着触发按钮：同宽、正上方、以按钮中心为缩放原点。
-  function positionPopoverAbove(popover, trigger) {
+  function positionPopoverAbove(popover, trigger, minWidth = 40) {
     if (!popover || !trigger) return;
     const r = trigger.getBoundingClientRect();
     const gap = 6;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const width = Math.max(40, Math.round(r.width));
+    const width = Math.max(minWidth, Math.round(r.width));
     let left = Math.round(r.left);
     if (left + width > vw - 4) left = Math.max(4, vw - 4 - width);
     if (left < 4) left = 4;
@@ -578,7 +578,7 @@
     metaOpen = kind;
     metaAnchor = trigger || (kind === 'model' ? modelBtn : thinkingBtn);
     metaPopover.hidden = false;
-    positionPopoverAbove(metaPopover, metaAnchor);
+    positionPopoverAbove(metaPopover, metaAnchor, 200);
     metaPopover.classList.toggle('start', isStartMode());
     modelBtn.setAttribute('aria-expanded', kind === 'model' ? 'true' : 'false');
     thinkingBtn.setAttribute('aria-expanded', kind === 'thinking' ? 'true' : 'false');
@@ -2187,8 +2187,8 @@
     new ResizeObserver(() => updateMinimap()).observe(messagesEl);
   }
   window.addEventListener('resize', () => {
-    if (popoverOpen) positionPopoverAbove(workspacePopover, workspaceAnchor);
-    if (metaOpen) positionPopoverAbove(metaPopover, metaAnchor);
+    if (popoverOpen) positionPopoverAbove(workspacePopover, workspaceAnchor, 240);
+    if (metaOpen) positionPopoverAbove(metaPopover, metaAnchor, 200);
   });
 
   if (newMsgBtn) {

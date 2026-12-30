@@ -245,9 +245,14 @@ final class Backend {
                     settingsCache[key] = obj
                 }
             }
-        } else if let data = try? Data(contentsOf: home.appendingPathComponent(".pi/agent/settings.json")),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            settings = obj
+        } else {
+            let key = "settings|local"
+            if let cached = settingsCache[key] { settings = cached }
+            else if let data = try? Data(contentsOf: home.appendingPathComponent(".pi/agent/settings.json")),
+                    let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                settings = obj
+                settingsCache[key] = obj
+            }
         }
         var provider = settings["defaultProvider"] as? String
         var model = settings["defaultModel"] as? String
@@ -420,10 +425,19 @@ final class Backend {
     }
 
     private func chatDTO(spaceId: String, terminal: String, status: String?, session: PiSessionDTO, machine: String?) -> ChatDTO {
-        ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
-                messages: session.messages, questionnaires: session.questionnaires, error: nil,
-                model: session.model, modelProvider: session.modelProvider, thinking: session.thinking,
-                models: modelsFor(machine: machine), hasEarlier: session.hasEarlier)
+        var model = session.model
+        var provider = session.modelProvider
+        var thinking = session.thinking
+        // 会话里没有 model/thinking 变更事件（默认模型启动）时，用设置里的默认值兜底，避免按钮显示空。
+        if model == nil || thinking == nil {
+            let info = loadStartInfo(machine: machine)
+            if model == nil { model = info.model; provider = info.provider }
+            if thinking == nil { thinking = info.thinking }
+        }
+        return ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
+                       messages: session.messages, questionnaires: session.questionnaires, error: nil,
+                       model: model, modelProvider: provider, thinking: thinking,
+                       models: modelsFor(machine: machine), hasEarlier: session.hasEarlier)
     }
 
     func loadChat(spaceId: String, terminal: String, cwd: String, machine: String?, status: String?,
