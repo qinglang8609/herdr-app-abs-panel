@@ -509,7 +509,7 @@
     } else if (!startSel && c && c.model && !startSelDirty) {
       startSel = { model: c.model, provider: c.modelProvider || '', thinking: c.thinking || '' };
     }
-    if (startTitleEl) startTitleEl.textContent = space.name || '未命名';
+    if (startTitleEl) startTitleEl.textContent = '工作区-' + (space.name || '未命名');
     if (startWsNameEl) startWsNameEl.textContent = `工作区 · ${space.name || '未命名'}`;
   }
 
