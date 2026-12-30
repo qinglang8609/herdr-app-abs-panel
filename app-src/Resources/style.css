@@ -412,9 +412,8 @@ body.start-mode .composer {
 }
 
 body.start-mode .workspace-popover {
-  left: 50%;
-  margin-left: -125px;
-  bottom: 96px;
+  left: 10px;
+  bottom: 40px;
 }
 
 .meta-popover.start {
