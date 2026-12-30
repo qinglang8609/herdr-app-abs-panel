@@ -1359,7 +1359,7 @@
     head.type = 'button';
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
     head.appendChild(iconEl('sparkle', 'process-mark'));
-    head.appendChild(el('span', 'process-label', running ? '处理中…' : '已完成，用时'));
+    head.appendChild(el('span', 'process-label' + (running ? ' shimmer' : ''), running ? '处理中…' : '已完成，用时'));
     const startTs = entry.startTs || (running ? Date.now() : 0);
     const durationText = running
       ? formatDuration(Date.now() - startTs, true)
