@@ -1517,7 +1517,7 @@ body.start-mode .composer {
 }
 
 .workspace-btn:hover:not([aria-expanded="true"]) {
-  background: var(--hover);
+  background: transparent;
   color: var(--fg);
 }
 
@@ -1579,7 +1579,7 @@ body.start-mode .composer {
 }
 
 .meta-btn:hover:not(:disabled):not([aria-expanded="true"]) {
-  background: var(--hover);
+  background: transparent;
   color: var(--fg);
 }
 
