@@ -1866,11 +1866,11 @@
       for (const pending of pendingList) {
         items.push({
           key: `pending:${pending.id}`,
-          sig: `${pending.state}:${pending.silent ? 's' : 'q'}:${pending.text}`,
+          sig: `${pending.state}:${pending.armed ? 'a' : 'h'}:${pending.text}`,
           build: () => {
-            const row = el('div', 'msg user' + (pending.silent ? '' : ' pending'));
+            const row = el('div', 'msg user' + (pending.armed ? ' pending' : ''));
             const bubble = el('div', 'bubble', pending.text);
-            if (!pending.silent) {
+            if (pending.armed) {
               bubble.appendChild(el('div', 'pending-tag', pending.state === 'sending' ? '发送中…' : '待发送'));
             }
             row.appendChild(bubble);
@@ -1976,9 +1976,15 @@
     const existing = pendingsFor(space.id).filter((pending) => pending.text === text).length;
     const targetCount = userTextCount(messages, text) + existing + 1;
     const id = ++sendSeq;
-    const queuedBehind = sending || space.status === 'working' || pendingsFor(space.id).length > 0;
     const list = pendingsFor(space.id).slice();
-    list.push({ id, text, state: 'sending', targetCount, silent: !queuedBehind });
+    // 先按普通消息显示，过 1.2 秒还没被对话记录接手（说明确实在排队）才标「待发送」，避免闪一下。
+    list.push({ id, text, state: 'sending', targetCount, armed: false });
+    setTimeout(() => {
+      const current = pendingsFor(space.id).find((entry) => entry.id === id);
+      if (!current || current.armed) return;
+      current.armed = true;
+      renderChat();
+    }, 1200);
     pendingBySpace.set(space.id, list);
     sending = true;
     composerErrorEl.hidden = true;
