@@ -100,6 +100,7 @@ final class Backend {
     private var remoteSigCache: [String: (sig: String, path: String)] = [:]
     private var localCache: [String: LocalCacheEntry] = [:]
     private var modelsCache: [String: [ModelOptionDTO]] = [:]
+    private var settingsCache: [String: [String: Any]] = [:]
     private var todoLocalCache: [String: (stamp: String, todo: TodoDTO)] = [:]
     private var todoRemoteCache: [String: (fingerprint: String, todo: TodoDTO, at: Date)] = [:]
     private var hcLsCache: (at: Date, parsed: (cwds: [String: String], machines: [String: String], workingCount: Int))?
@@ -227,6 +228,44 @@ final class Backend {
             dir = parent
         }
         return TodoDTO(file: "", items: [], doneCount: 0, error: nil)
+    }
+
+    // 没有 pi 的工作区：默认展示模型列表和默认选择（piet 设置里的 default*，没有就取第一个模型）。
+    func loadStartInfo(machine: String?) -> (models: [ModelOptionDTO], model: String?, provider: String?, thinking: String?) {
+        let models = modelsFor(machine: machine)
+        var settings: [String: Any] = [:]
+        if let machine = machine, !machine.isEmpty {
+            let key = "settings|\(machine)"
+            if let cached = settingsCache[key] { settings = cached }
+            else {
+                let result = runProcess(hc, ["exec", "--on", machine, "cat ~/.pi/agent/settings.json"], timeout: 8)
+                if result.code == 0,
+                   let obj = try? JSONSerialization.jsonObject(with: result.out) as? [String: Any] {
+                    settings = obj
+                    settingsCache[key] = obj
+                }
+            }
+        } else if let data = try? Data(contentsOf: home.appendingPathComponent(".pi/agent/settings.json")),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            settings = obj
+        }
+        var provider = settings["defaultProvider"] as? String
+        var model = settings["defaultModel"] as? String
+        var thinking = settings["defaultThinkingLevel"] as? String
+        var matched: ModelOptionDTO?
+        if let m = model, !m.isEmpty {
+            matched = models.first(where: { $0.id == m && (provider?.isEmpty ?? true || $0.provider == provider) })
+                ?? models.first(where: { $0.id == m })
+        }
+        if matched == nil { matched = models.first }
+        if let matched = matched {
+            model = matched.id
+            provider = matched.provider
+            if thinking == nil || !matched.levels.contains(thinking!) {
+                thinking = matched.levels.contains("high") ? "high" : matched.levels.first
+            }
+        }
+        return (models, model, provider, thinking)
     }
 
     private func chatDTO(spaceId: String, terminal: String, status: String?, session: PiSessionDTO, machine: String?) -> ChatDTO {

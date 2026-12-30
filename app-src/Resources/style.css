@@ -296,6 +296,112 @@ body.expanded.closing .card {
   color: var(--bright);
 }
 
+/* ── 无 pi 工作区的开始页 ─────────────────── */
+
+.start-view {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 24px 32px;
+}
+
+.start-title {
+  max-width: 100%;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--bright);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.start-card {
+  width: 100%;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px 6px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+  transition: border-color 0.15s ease;
+}
+
+.start-card:focus-within {
+  border-color: rgba(68, 128, 244, 0.75);
+}
+
+.start-input {
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  max-height: 220px;
+  resize: none;
+  overflow-y: auto;
+  padding: 12px 12px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-body);
+  line-height: 1.6;
+  outline: none;
+  user-select: text;
+}
+
+.start-input::placeholder {
+  color: var(--dim);
+}
+
+.start-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+
+.start-meta {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.start-error {
+  max-width: 520px;
+  color: var(--blocked);
+  font-size: var(--text-meta);
+  text-align: center;
+}
+
+body.start-mode .messages,
+body.start-mode .minimap,
+body.start-mode .minimap-popover,
+body.start-mode #new-msg-btn,
+body.start-mode .composer {
+  display: none !important;
+}
+
+body.start-mode .workspace-popover {
+  left: 50%;
+  margin-left: -125px;
+  bottom: 96px;
+}
+
+.meta-popover.start {
+  left: 50%;
+  right: auto;
+  margin-left: -105px;
+}
+
 /* ── 消息区 ───────────────────────────────── */
 
 .messages-wrap {

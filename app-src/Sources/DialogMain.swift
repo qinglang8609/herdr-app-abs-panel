@@ -308,7 +308,11 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 dto = self.backend.loadChat(spaceId: spaceId, terminal: terminal, cwd: cwd,
                                             machine: machine, status: status)
             } else {
-                dto = ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [], error: nil)
+                // 没有运行 pi 的工作区：给出模型列表和默认模型/思考强度，供开始页选择。
+                let info = self.backend.loadStartInfo(machine: machine)
+                dto = ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
+                              error: nil, model: info.model, modelProvider: info.provider, thinking: info.thinking,
+                              models: info.models)
             }
             DispatchQueue.main.async {
                 self.chatBusy = false
@@ -457,6 +461,45 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                                                  pressure: 1) else { return }
             window.performDrag(with: event)
             saveDialogFrame()
+        case "startAgent":
+            guard let space = selectedSpace() else { return }
+            let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            let model = body["model"] as? String ?? ""
+            let provider = body["provider"] as? String ?? ""
+            let thinking = body["thinking"] as? String ?? ""
+            let spaceId = space.id
+            let folder = space.folder ?? ""
+            let herdrApp = backend.herdrApp
+            workQueue.async { [weak self] in
+                guard let self = self else { return }
+                var argv: [String] = ["pi"]
+                if !model.isEmpty {
+                    argv.append("--model")
+                    argv.append(provider.isEmpty ? model : "\(provider)/\(model)")
+                }
+                if !thinking.isEmpty {
+                    argv.append("--thinking")
+                    argv.append(thinking)
+                }
+                let argvJSON = Logic.encodeJSON(argv)
+                var args = ["do", "tab.new", "--space", spaceId, "--name", "pi",
+                            "--argv", argvJSON, "--task", text]
+                if !folder.isEmpty { args.append(contentsOf: ["--folder", folder]) }
+                let result = runProcess(herdrApp, args, timeout: 20)
+                let ok = result.code == 0
+                var message = ""
+                if !ok {
+                    let raw = result.err.isEmpty ? result.out : result.err
+                    let detail = firstLine(String(decoding: raw, as: UTF8.self))
+                    message = detail.isEmpty ? "启动 pi 失败（退出码 \(result.code)）" : detail
+                }
+                let json = Logic.encodeJSON(StartResultDTO(ok: ok, error: message))
+                DispatchQueue.main.async {
+                    self.evaluate("if (window.onStartResult) window.onStartResult(\(json));")
+                    if ok { self.pollState() }
+                }
+            }
         case "copy":
             let text = body["text"] as? String ?? ""
             if !text.isEmpty {

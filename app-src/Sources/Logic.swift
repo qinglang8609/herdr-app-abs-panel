@@ -10,6 +10,7 @@ struct SpaceDTO: Codable, Equatable {
     let id: String
     let name: String
     let machine: String?
+    let folder: String?
     let active: Bool
     let agents: [AgentDTO]
     let terminal: String?
@@ -119,6 +120,11 @@ struct EarlierDTO: Codable {
     let hasEarlier: Bool
 }
 
+struct StartResultDTO: Codable {
+    let ok: Bool
+    let error: String
+}
+
 struct SendResultDTO: Codable {
     let id: Int
     let ok: Bool
@@ -194,6 +200,7 @@ enum Logic {
             let id = raw["id"] as? String ?? ""
             let name = raw["name"] as? String ?? ""
             let machine = raw["machine"] as? String
+            let folder = raw["folder"] as? String
             let active = raw["active"] as? Bool ?? false
             var agents: [AgentDTO] = []
             if let tabs = raw["tabs"] as? [[String: Any]] {
@@ -216,7 +223,7 @@ enum Logic {
                 }
             }
             let preferred = agents.first(where: { $0.status == "working" }) ?? agents.first
-            spaces.append(SpaceDTO(id: id, name: name, machine: machine, active: active,
+            spaces.append(SpaceDTO(id: id, name: name, machine: machine, folder: folder, active: active,
                                    agents: agents, terminal: preferred?.terminal, status: preferred?.status))
         }
         return (spaces, workingCount)

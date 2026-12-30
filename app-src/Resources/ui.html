@@ -25,6 +25,29 @@
       <div id="minimap" class="minimap" hidden></div>
       <div id="minimap-popover" class="minimap-popover" hidden></div>
       <button id="new-msg-btn" class="new-msg-btn" type="button" hidden>有新消息 ↓</button>
+      <div id="start-view" class="start-view" hidden>
+        <div id="start-title" class="start-title"></div>
+        <div class="start-card">
+          <textarea id="start-input" class="start-input" rows="2" placeholder="输入任务，回车启动 pi…" spellcheck="false"></textarea>
+          <div class="start-actions">
+            <button id="start-workspace-btn" class="workspace-btn" type="button" aria-haspopup="true" aria-expanded="false">
+              <span id="start-ws-name" class="ws-name">工作区</span>
+              <span class="ws-caret" aria-hidden="true"><svg viewBox="0 0 8 8" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.4 5.2 4 2.6l2.6 2.6"/></svg></span>
+            </button>
+            <div class="start-meta">
+              <button id="start-model-btn" class="meta-btn" type="button" aria-haspopup="true" aria-expanded="false" title="切换模型">
+                <span id="start-model-name">模型</span>
+                <span class="meta-caret" aria-hidden="true"><svg viewBox="0 0 8 8" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.4 5.2 4 2.6l2.6 2.6"/></svg></span>
+              </button>
+              <button id="start-thinking-btn" class="meta-btn" type="button" aria-haspopup="true" aria-expanded="false" title="切换思考强度">
+                <span id="start-thinking-name">思考</span>
+                <span class="meta-caret" aria-hidden="true"><svg viewBox="0 0 8 8" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.4 5.2 4 2.6l2.6 2.6"/></svg></span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div id="start-error" class="start-error" hidden></div>
+      </div>
     </div>
 
     <div class="composer">
