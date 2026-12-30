@@ -1455,14 +1455,14 @@ body.start-mode .composer {
   padding: 0;
   border: 0;
   border-radius: 8px;
-  background: var(--raised);
+  background: transparent;
   color: var(--fg);
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
 }
 
 .send-stop-btn:hover:not(:disabled) {
-  background: var(--hover);
+  background: transparent;
   color: var(--bright);
 }
 
@@ -1480,11 +1480,11 @@ body.start-mode .composer {
 .send-stop-btn.stop .ss-send { display: none; }
 .send-stop-btn.stop .ss-stop { display: inline-flex; }
 .send-stop-btn.stop {
-  background: rgba(224, 108, 117, 0.16);
+  background: transparent;
   color: var(--blocked);
 }
 .send-stop-btn.stop:hover:not(:disabled) {
-  background: rgba(224, 108, 117, 0.26);
+  background: transparent;
   color: var(--blocked);
 }
 
@@ -1498,7 +1498,6 @@ body.start-mode .composer {
   display: flex;
   align-items: center;
   gap: 6px;
-  border-top: 1px solid var(--hairline);
 }
 
 .workspace-btn {
