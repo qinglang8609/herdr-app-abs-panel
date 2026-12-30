@@ -355,12 +355,16 @@
     return state.spaces.find((space) => space.id === state.selectedSpaceId) || null;
   };
 
-  function openPopover() {
+  let workspaceAnchor = workspaceBtn;
+
+  function openPopover(anchor) {
     if (popoverOpen) return;
     closeTodoPopover();
     closeMetaPopover();
+    workspaceAnchor = anchor || workspaceBtn;
     popoverOpen = true;
     workspacePopover.hidden = false;
+    positionPopoverAbove(workspacePopover, workspaceAnchor);
     workspaceBtn.setAttribute('aria-expanded', 'true');
     if (startWorkspaceBtn) startWorkspaceBtn.setAttribute('aria-expanded', 'true');
     renderSpaces();
@@ -408,6 +412,26 @@
   function isStartMode() {
     const space = selectedSpace();
     return Boolean(space && !space.terminal);
+  }
+
+  // 弹出菜单统一贴着触发按钮：同宽、正上方、以按钮中心为缩放原点。
+  function positionPopoverAbove(popover, trigger) {
+    if (!popover || !trigger) return;
+    const r = trigger.getBoundingClientRect();
+    const gap = 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.max(40, Math.round(r.width));
+    let left = Math.round(r.left);
+    if (left + width > vw - 4) left = Math.max(4, vw - 4 - width);
+    if (left < 4) left = 4;
+    popover.style.left = left + 'px';
+    popover.style.right = 'auto';
+    popover.style.width = width + 'px';
+    popover.style.bottom = Math.round(vh - r.top + gap) + 'px';
+    popover.style.top = 'auto';
+    popover.style.marginLeft = '0';
+    popover.style.transformOrigin = `${Math.round(r.left + r.width / 2 - left)}px 100%`;
   }
 
   function renderMetaOptions() {
@@ -538,7 +562,9 @@
     if (metaOpen) renderMetaOptions();
   }
 
-  function openMetaPopover(kind) {
+  let metaAnchor = null;
+
+  function openMetaPopover(kind, trigger) {
     if (metaOpen === kind) {
       closeMetaPopover();
       return;
@@ -546,7 +572,9 @@
     closePopover();
     closeTodoPopover();
     metaOpen = kind;
+    metaAnchor = trigger || (kind === 'model' ? modelBtn : thinkingBtn);
     metaPopover.hidden = false;
+    positionPopoverAbove(metaPopover, metaAnchor);
     metaPopover.classList.toggle('start', isStartMode());
     modelBtn.setAttribute('aria-expanded', kind === 'model' ? 'true' : 'false');
     thinkingBtn.setAttribute('aria-expanded', kind === 'thinking' ? 'true' : 'false');
@@ -1757,31 +1785,31 @@
     closeMetaPopover();
     closeTodoPopover();
     if (popoverOpen) closePopover();
-    else openPopover();
+    else openPopover(event.currentTarget);
   };
   workspaceBtn.addEventListener('click', toggleWorkspacePopover);
   if (startWorkspaceBtn) startWorkspaceBtn.addEventListener('click', toggleWorkspacePopover);
 
   modelBtn.addEventListener('click', (event) => {
     event.stopPropagation();
-    if (!modelBtn.disabled) openMetaPopover('model');
+    if (!modelBtn.disabled) openMetaPopover('model', modelBtn);
   });
 
   thinkingBtn.addEventListener('click', (event) => {
     event.stopPropagation();
-    if (!thinkingBtn.disabled) openMetaPopover('thinking');
+    if (!thinkingBtn.disabled) openMetaPopover('thinking', thinkingBtn);
   });
 
   if (startModelBtn) {
     startModelBtn.addEventListener('click', (event) => {
       event.stopPropagation();
-      if (!startModelBtn.disabled) openMetaPopover('model');
+      if (!startModelBtn.disabled) openMetaPopover('model', startModelBtn);
     });
   }
   if (startThinkingBtn) {
     startThinkingBtn.addEventListener('click', (event) => {
       event.stopPropagation();
-      if (!startThinkingBtn.disabled) openMetaPopover('thinking');
+      if (!startThinkingBtn.disabled) openMetaPopover('thinking', startThinkingBtn);
     });
   }
   if (startInputEl) {
@@ -1868,6 +1896,11 @@
   if (window.ResizeObserver) {
     new ResizeObserver(() => updateMinimap()).observe(messagesEl);
   }
+  window.addEventListener('resize', () => {
+    if (popoverOpen) positionPopoverAbove(workspacePopover, workspaceAnchor);
+    if (metaOpen) positionPopoverAbove(metaPopover, metaAnchor);
+  });
+
   if (newMsgBtn) {
     newMsgBtn.addEventListener('click', () => {
       newMsgBtn.hidden = true;

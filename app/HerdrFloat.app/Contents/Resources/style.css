@@ -411,17 +411,6 @@ body.start-mode .composer {
   display: none !important;
 }
 
-body.start-mode .workspace-popover {
-  left: 10px;
-  bottom: 40px;
-}
-
-.meta-popover.start {
-  left: 50%;
-  right: auto;
-  margin-left: -105px;
-}
-
 /* ── 消息区 ───────────────────────────────── */
 
 .messages-wrap {
