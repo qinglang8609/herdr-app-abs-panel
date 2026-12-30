@@ -760,7 +760,7 @@ body.start-mode .composer {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: var(--text-small);
+  font-size: 12px;
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
@@ -848,7 +848,7 @@ body.start-mode .composer {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: var(--text-row);
+  font-size: 12px;
   line-height: 1.55;
   text-align: left;
   cursor: pointer;
@@ -926,7 +926,7 @@ body.start-mode .composer {
 .think-label {
   flex: none;
   color: var(--muted);
-  font-size: var(--text-row);
+  font-size: 12px;
 }
 
 .think-label.active {
@@ -1031,7 +1031,7 @@ body.start-mode .composer {
 .tool-label {
   flex: none;
   color: var(--fg);
-  font-size: var(--text-row);
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -1084,7 +1084,7 @@ body.start-mode .composer {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: var(--text-row);
+  font-size: 12px;
 }
 
 .tool-group-body {
@@ -1096,7 +1096,7 @@ body.start-mode .composer {
 .note-label {
   flex: none;
   color: var(--muted);
-  font-size: var(--text-row);
+  font-size: 12px;
 }
 
 .note-preview {
