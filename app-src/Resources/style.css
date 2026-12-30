@@ -333,10 +333,6 @@ body.expanded.closing .card {
   transition: border-color 0.15s ease;
 }
 
-.start-card:focus-within {
-  border-color: rgba(68, 128, 244, 0.75);
-}
-
 .start-input {
   display: block;
   width: 100%;

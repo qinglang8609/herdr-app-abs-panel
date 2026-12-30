@@ -291,6 +291,16 @@
   const minimapEl = document.getElementById('minimap');
   const minimapPopover = document.getElementById('minimap-popover');
   const newMsgBtn = document.getElementById('new-msg-btn');
+  const startViewEl = document.getElementById('start-view');
+  const startTitleEl = document.getElementById('start-title');
+  const startInputEl = document.getElementById('start-input');
+  const startModelBtn = document.getElementById('start-model-btn');
+  const startThinkingBtn = document.getElementById('start-thinking-btn');
+  const startModelNameEl = document.getElementById('start-model-name');
+  const startThinkingNameEl = document.getElementById('start-thinking-name');
+  const startErrorEl = document.getElementById('start-error');
+  const startWorkspaceBtn = document.getElementById('start-workspace-btn');
+  const startWsNameEl = document.getElementById('start-ws-name');
 
   let state = null;
   let chat = null;
@@ -319,6 +329,11 @@
   let renderedItems = [];
   let suppressEnterOnce = false;
   let suppressNewMsgOnce = false;
+  const START_PLACEHOLDER = '输入任务，回车启动 pi…';
+  let startSel = null;
+  let startSelSpaceId = null;
+  let startSelDirty = false;
+  let starting = false;
   let olderMessages = [];
   let olderSpaceId = null;
   let moreEarlier = null;
@@ -335,52 +350,6 @@
     return Boolean(sel && !sel.isCollapsed && messagesEl && sel.anchorNode && messagesEl.contains(sel.anchorNode));
   }
 
-  function makeDraggable(node, onRelease, ignoreButtons = true) {
-    let drag = null;
-    node.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0) return;
-      if (ignoreButtons && event.target.closest && event.target.closest('button:not(.space-row)')) return;
-      if (event.target.closest && event.target.closest('textarea, input')) return;
-      event.preventDefault();
-      node.setPointerCapture(event.pointerId);
-      drag = {
-        startX: event.screenX,
-        startY: event.screenY,
-        lastX: event.screenX,
-        lastY: event.screenY,
-        moved: false,
-      };
-    });
-    node.addEventListener('pointermove', (event) => {
-      if (!drag) return;
-      const dx = event.screenX - drag.lastX;
-      const dy = event.screenY - drag.lastY;
-      if (!drag.moved && Math.hypot(event.screenX - drag.startX, event.screenY - drag.startY) > 3) {
-        drag.moved = true;
-      }
-      if (drag.moved && (dx !== 0 || dy !== 0)) {
-        drag.lastX = event.screenX;
-        drag.lastY = event.screenY;
-        post({ type: 'drag', dx, dy });
-      }
-    });
-    const finish = (event) => {
-      if (!drag) return;
-      const current = drag;
-      drag = null;
-      try {
-        node.releasePointerCapture(event.pointerId);
-      } catch (_) {}
-      if (current.moved) {
-        post({ type: 'dragEnd' });
-      } else if (event.type === 'pointerup' && onRelease) {
-        onRelease();
-      }
-    };
-    node.addEventListener('pointerup', finish);
-    node.addEventListener('pointercancel', finish);
-  }
-
   const selectedSpace = () => {
     if (!state) return null;
     return state.spaces.find((space) => space.id === state.selectedSpaceId) || null;
@@ -393,6 +362,7 @@
     popoverOpen = true;
     workspacePopover.hidden = false;
     workspaceBtn.setAttribute('aria-expanded', 'true');
+    if (startWorkspaceBtn) startWorkspaceBtn.setAttribute('aria-expanded', 'true');
     renderSpaces();
     requestAnimationFrame(() => {
       const selected = workspacePopover.querySelector('.space-row.selected');
@@ -405,6 +375,7 @@
     popoverOpen = false;
     workspacePopover.hidden = true;
     workspaceBtn.setAttribute('aria-expanded', 'false');
+    if (startWorkspaceBtn) startWorkspaceBtn.setAttribute('aria-expanded', 'false');
   }
 
   const THINKING_LABEL = { off: '关闭', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高' };
@@ -419,8 +390,11 @@
     if (!metaOpen) return;
     metaOpen = null;
     metaPopover.hidden = true;
+    metaPopover.classList.remove('start');
     modelBtn.setAttribute('aria-expanded', 'false');
     thinkingBtn.setAttribute('aria-expanded', 'false');
+    if (startModelBtn) startModelBtn.setAttribute('aria-expanded', 'false');
+    if (startThinkingBtn) startThinkingBtn.setAttribute('aria-expanded', 'false');
   }
 
   function matchedModel(c) {
@@ -431,10 +405,19 @@
       || null;
   }
 
+  function isStartMode() {
+    const space = selectedSpace();
+    return Boolean(space && !space.terminal);
+  }
+
   function renderMetaOptions() {
     const c = currentChatObj();
     const space = selectedSpace();
-    if (!c || !metaOpen || !space || !space.terminal) return;
+    if (!c || !metaOpen || !space) return;
+    const startMode = isStartMode();
+    const sel = startMode
+      ? (startSel || { model: c.model || '', provider: c.modelProvider || '', thinking: c.thinking || '' })
+      : { model: c.model || '', provider: c.modelProvider || '', thinking: c.thinking || '' };
     metaOptionsEl.textContent = '';
     if (metaOpen === 'model') {
       metaTitleEl.textContent = '模型';
@@ -444,46 +427,114 @@
         return;
       }
       for (const m of models) {
-        const current = m.id === c.model && (!c.modelProvider || m.provider === c.modelProvider);
+        const current = m.id === sel.model && (!sel.provider || m.provider === sel.provider);
         const row = el('button', 'meta-option' + (current ? ' selected' : ''));
         row.type = 'button';
         row.appendChild(el('span', 'meta-option-name', m.name || m.id));
         if (current) row.appendChild(el('span', 'meta-option-mark', '✓'));
         row.addEventListener('click', () => {
           closeMetaPopover();
-          if (!current) post({ type: 'setModel', terminal: space.terminal, provider: m.provider, id: m.id });
+          if (current) return;
+          if (startMode) {
+            startSel = { model: m.id, provider: m.provider, thinking: sel.thinking || '' };
+            if (m.levels && m.levels.length && !m.levels.includes(startSel.thinking)) {
+              startSel.thinking = m.levels.includes('high') ? 'high' : m.levels[0];
+            }
+            startSelDirty = true;
+            renderMeta();
+          } else {
+            post({ type: 'setModel', terminal: space.terminal, provider: m.provider, id: m.id });
+          }
         });
         metaOptionsEl.appendChild(row);
       }
       return;
     }
     metaTitleEl.textContent = '思考强度';
-    const matched = matchedModel(c);
+    const models = c.models || [];
+    const matched = models.find((m) => m.id === sel.model && (!sel.provider || m.provider === sel.provider))
+      || models.find((m) => m.id === sel.model);
     const levels = matched && matched.levels && matched.levels.length ? matched.levels : THINKING_LEVELS;
     for (const level of levels) {
-      const current = c.thinking === level;
+      const current = sel.thinking === level;
       const row = el('button', 'meta-option' + (current ? ' selected' : ''));
       row.type = 'button';
       row.appendChild(el('span', 'meta-option-name', THINKING_LABEL[level] || level));
       if (current) row.appendChild(el('span', 'meta-option-mark', '✓'));
       row.addEventListener('click', () => {
         closeMetaPopover();
-        if (!current) post({ type: 'setThinking', terminal: space.terminal, level });
+        if (current) return;
+        if (startMode) {
+          startSel = Object.assign({}, sel, { thinking: level });
+          startSelDirty = true;
+          renderMeta();
+        } else {
+          post({ type: 'setThinking', terminal: space.terminal, level });
+        }
       });
       metaOptionsEl.appendChild(row);
     }
   }
 
-  function renderMeta() {
-    const c = currentChatObj();
+  function renderStart() {
     const space = selectedSpace();
-    const matched = matchedModel(c);
-    modelNameEl.textContent = (matched && matched.name) || (c && c.model) || '模型';
-    const level = c && c.thinking;
-    thinkingNameEl.textContent = level ? '思考 ' + (THINKING_LABEL[level] || level) : '思考';
-    const ready = Boolean(space && space.terminal && c);
+    const startMode = Boolean(space && !space.terminal);
+    document.body.classList.toggle('start-mode', startMode);
+    if (startViewEl) startViewEl.hidden = !startMode;
+    if (!startMode) {
+      if (starting) {
+        starting = false;
+        if (startInputEl) {
+          startInputEl.disabled = false;
+          startInputEl.placeholder = START_PLACEHOLDER;
+        }
+      }
+      return;
+    }
+    const c = currentChatObj();
+    const spaceId = space && space.id;
+    if (startSelSpaceId !== spaceId) {
+      startSelSpaceId = spaceId;
+      startSel = c && c.model ? { model: c.model, provider: c.modelProvider || '', thinking: c.thinking || '' } : null;
+      startSelDirty = false;
+      starting = false;
+      if (startInputEl) {
+        startInputEl.disabled = false;
+        startInputEl.value = '';
+        startInputEl.placeholder = START_PLACEHOLDER;
+        startInputEl.style.height = '40px';
+      }
+      if (startErrorEl) startErrorEl.hidden = true;
+      if (startInputEl) setTimeout(() => { if (isStartMode() && !startInputEl.disabled) startInputEl.focus(); }, 30);
+    } else if (!startSel && c && c.model && !startSelDirty) {
+      startSel = { model: c.model, provider: c.modelProvider || '', thinking: c.thinking || '' };
+    }
+    if (startTitleEl) startTitleEl.textContent = space.name || '未命名';
+    if (startWsNameEl) startWsNameEl.textContent = `工作区 · ${space.name || '未命名'}`;
+  }
+
+  function renderMeta() {
+    renderStart();
+    const c = currentChatObj();
+    const models = (c && c.models) || [];
+    const startMode = isStartMode();
+    const sel = startMode && startSel
+      ? startSel
+      : { model: (c && c.model) || '', provider: (c && c.modelProvider) || '', thinking: (c && c.thinking) || '' };
+    const matched = models.find((m) => m.id === sel.model && (!sel.provider || m.provider === sel.provider))
+      || models.find((m) => m.id === sel.model)
+      || null;
+    const modelLabel = (matched && matched.name) || sel.model || '模型';
+    const thinkingLabel = sel.thinking ? '思考 ' + (THINKING_LABEL[sel.thinking] || sel.thinking) : '思考';
+    modelNameEl.textContent = modelLabel;
+    thinkingNameEl.textContent = thinkingLabel;
+    if (startModelNameEl) startModelNameEl.textContent = modelLabel;
+    if (startThinkingNameEl) startThinkingNameEl.textContent = thinkingLabel;
+    const ready = Boolean(c && models.length);
     modelBtn.disabled = !ready;
     thinkingBtn.disabled = !ready;
+    if (startModelBtn) startModelBtn.disabled = !ready;
+    if (startThinkingBtn) startThinkingBtn.disabled = !ready;
     if (metaOpen) renderMetaOptions();
   }
 
@@ -496,8 +547,11 @@
     closeTodoPopover();
     metaOpen = kind;
     metaPopover.hidden = false;
+    metaPopover.classList.toggle('start', isStartMode());
     modelBtn.setAttribute('aria-expanded', kind === 'model' ? 'true' : 'false');
     thinkingBtn.setAttribute('aria-expanded', kind === 'thinking' ? 'true' : 'false');
+    if (startModelBtn) startModelBtn.setAttribute('aria-expanded', kind === 'model' ? 'true' : 'false');
+    if (startThinkingBtn) startThinkingBtn.setAttribute('aria-expanded', kind === 'thinking' ? 'true' : 'false');
     renderMetaOptions();
   }
 
@@ -521,6 +575,63 @@
     inputEl.placeholder = blocked
       ? (waiting ? '等待 pi 继续…' : '请先回答上方的问卷')
       : (ready ? '给这个工作区的 AI 发消息…' : '这个工作区没有运行中的 AI');
+  }
+
+  function autoGrowStart() {
+    if (!startInputEl) return;
+    startInputEl.style.height = '40px';
+    const next = Math.min(Math.max(startInputEl.scrollHeight, 40), 160);
+    startInputEl.style.height = next + 'px';
+  }
+
+  function submitStart() {
+    if (starting || !startInputEl) return;
+    const space = selectedSpace();
+    if (!space || space.terminal) return;
+    const text = startInputEl.value.trim();
+    if (!text) return;
+    const c = currentChatObj();
+    const sel = startSel || {
+      model: (c && c.model) || '',
+      provider: (c && c.modelProvider) || '',
+      thinking: (c && c.thinking) || '',
+    };
+    starting = true;
+    startInputEl.disabled = true;
+    startInputEl.placeholder = '正在启动 pi…';
+    if (startErrorEl) startErrorEl.hidden = true;
+    post({ type: 'startAgent', text, model: sel.model || '', provider: sel.provider || '', thinking: sel.thinking || '' });
+    startInputEl.value = '';
+    autoGrowStart();
+    setTimeout(() => {
+      if (starting && isStartMode()) {
+        starting = false;
+        if (startInputEl) {
+          startInputEl.disabled = false;
+          startInputEl.placeholder = START_PLACEHOLDER;
+        }
+        if (startErrorEl) {
+          startErrorEl.textContent = '启动超时，请查看 Herdr 终端';
+          startErrorEl.hidden = false;
+        }
+      }
+    }, 8000);
+  }
+
+  function onStartResult(result) {
+    if (!result || !isStartMode()) return;
+    if (!result.ok) {
+      starting = false;
+      if (startInputEl) {
+        startInputEl.disabled = false;
+        startInputEl.placeholder = START_PLACEHOLDER;
+        startInputEl.focus();
+      }
+      if (startErrorEl) {
+        startErrorEl.textContent = '启动失败：' + (result.error || '未知错误');
+        startErrorEl.hidden = false;
+      }
+    }
   }
 
   function applyState(next) {
@@ -1628,61 +1739,27 @@
   }
 
   // Card header: drag to move.
-  // 标题条：告诉原生窗口“现在鼠标在可拖动区域”，由系统原生拖动（丝滑、无延迟）。
-  let dragRegionActive = false;
-  const setDragRegion = (active) => {
-    if (active === dragRegionActive) return;
-    dragRegionActive = active;
-    post({ type: 'dragRegion', active });
-  };
+  // 标题条：按下交给原生窗口做系统拖动（performDrag），跟手顺滑。
   document.querySelectorAll('.drag-handle').forEach((handle) => {
-    handle.addEventListener('pointermove', (event) => {
-      setDragRegion(!(event.target.closest && event.target.closest('button')));
-    });
-    handle.addEventListener('pointerleave', () => setDragRegion(false));
-  });
-
-  // 四角拖动缩放对话框。
-  document.querySelectorAll('.resize-handle').forEach((handle) => {
-    const corner = handle.dataset.corner;
-    let resize = null;
     handle.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || !document.body.classList.contains('expanded')) return;
+      if (event.button !== 0) return;
+      if (event.target.closest && event.target.closest('button')) return;
       event.preventDefault();
-      event.stopPropagation();
-      handle.setPointerCapture(event.pointerId);
-      resize = { x: event.screenX, y: event.screenY };
+      post({ type: 'dragStart', x: event.clientX, y: event.clientY });
     });
-    handle.addEventListener('pointermove', (event) => {
-      if (!resize) return;
-      const dx = event.screenX - resize.x;
-      const dy = event.screenY - resize.y;
-      if (dx === 0 && dy === 0) return;
-      resize.x = event.screenX;
-      resize.y = event.screenY;
-      post({ type: 'resize', corner, dx, dy });
-    });
-    const finish = (event) => {
-      if (!resize) return;
-      resize = null;
-      try {
-        handle.releasePointerCapture(event.pointerId);
-      } catch (_) {}
-      post({ type: 'resizeEnd' });
-    };
-    handle.addEventListener('pointerup', finish);
-    handle.addEventListener('pointercancel', finish);
   });
 
   document.getElementById('close-btn').addEventListener('click', () => post({ type: 'closeDialog' }));
 
-  workspaceBtn.addEventListener('click', (event) => {
+  const toggleWorkspacePopover = (event) => {
     event.stopPropagation();
     closeMetaPopover();
     closeTodoPopover();
     if (popoverOpen) closePopover();
     else openPopover();
-  });
+  };
+  workspaceBtn.addEventListener('click', toggleWorkspacePopover);
+  if (startWorkspaceBtn) startWorkspaceBtn.addEventListener('click', toggleWorkspacePopover);
 
   modelBtn.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -1693,6 +1770,31 @@
     event.stopPropagation();
     if (!thinkingBtn.disabled) openMetaPopover('thinking');
   });
+
+  if (startModelBtn) {
+    startModelBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!startModelBtn.disabled) openMetaPopover('model');
+    });
+  }
+  if (startThinkingBtn) {
+    startThinkingBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!startThinkingBtn.disabled) openMetaPopover('thinking');
+    });
+  }
+  if (startInputEl) {
+    startInputEl.addEventListener('input', () => {
+      autoGrowStart();
+      if (startErrorEl) startErrorEl.hidden = true;
+    });
+    startInputEl.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        submitStart();
+      }
+    });
+  }
 
   todoBtn.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -1710,14 +1812,14 @@
   });
 
   document.addEventListener('pointerdown', (event) => {
-    if (metaOpen && !event.target.closest('#meta-popover') && !event.target.closest('#model-btn') && !event.target.closest('#thinking-btn')) {
+    if (metaOpen && !event.target.closest('#meta-popover') && !event.target.closest('#model-btn') && !event.target.closest('#thinking-btn') && !event.target.closest('#start-model-btn') && !event.target.closest('#start-thinking-btn')) {
       closeMetaPopover();
     }
     if (todoOpen && !event.target.closest('#todo-popover') && !event.target.closest('#todo-btn')) {
       closeTodoPopover();
     }
     if (!popoverOpen) return;
-    if (event.target.closest('#workspace-popover') || event.target.closest('#workspace-btn')) return;
+    if (event.target.closest('#workspace-popover') || event.target.closest('#workspace-btn') || event.target.closest('#start-workspace-btn')) return;
     closePopover();
   });
 
@@ -1848,6 +1950,7 @@
   }
 
   window.onEarlier = onEarlier;
+  window.onStartResult = onStartResult;
   window.applyState = applyState;
   window.applyChat = applyChat;
   window.onSendResult = onSendResult;
