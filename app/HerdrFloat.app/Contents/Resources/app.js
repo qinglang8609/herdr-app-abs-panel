@@ -618,14 +618,9 @@
 
   function updateSendStopButton(space = selectedSpace(), ready = null) {
     if (!sendStopBtn) return;
-    const working = Boolean(space && space.terminal && space.status === 'working');
-    sendStopBtn.classList.toggle('stop', working);
-    sendStopBtn.title = working ? '停止任务（Esc）' : '发送（回车）';
-    sendStopBtn.setAttribute('aria-label', working ? '停止任务' : '发送');
-    if (working) {
-      sendStopBtn.disabled = false;
-      return;
-    }
+    sendStopBtn.classList.remove('stop');
+    sendStopBtn.title = '发送（回车）';
+    sendStopBtn.setAttribute('aria-label', '发送');
     const canSend = (ready !== null ? ready : Boolean(space && space.terminal && !currentQuestionnaires().length))
       && !sending && Boolean(inputEl && inputEl.value.trim());
     sendStopBtn.disabled = !canSend;
@@ -2265,8 +2260,7 @@
   });
   if (sendStopBtn) {
     sendStopBtn.addEventListener('click', () => {
-      if (isTaskWorking()) stopTask();
-      else if (!sendStopBtn.disabled) sendMessage();
+      if (!sendStopBtn.disabled) sendMessage();
     });
   }
 
