@@ -1488,6 +1488,18 @@ body.start-mode .composer {
   color: var(--blocked);
 }
 
+/* 发送/停止按钮任何状态都不出现背景或焦点框 */
+.send-stop-btn:active,
+.send-stop-btn:focus,
+.send-stop-btn:focus-visible,
+.send-stop-btn.stop:active,
+.send-stop-btn.stop:focus,
+.send-stop-btn.stop:focus-visible {
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+}
+
 /* ── 底部工具栏 ───────────────────────────── */
 
 .bottom-bar {
