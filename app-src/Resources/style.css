@@ -299,6 +299,7 @@ body.expanded.closing .card {
 /* ── 无 pi 工作区的开始页 ─────────────────── */
 
 .start-view {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -369,6 +370,30 @@ body.expanded.closing .card {
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+
+/* 左下角的工作区切换：纯文字，无背景无描边 */
+.start-workspace-btn {
+  position: absolute;
+  left: 10px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+.start-workspace-btn:hover,
+.start-workspace-btn[aria-expanded="true"] {
+  background: transparent;
+  color: var(--fg);
 }
 
 .start-error {
