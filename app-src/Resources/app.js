@@ -1238,7 +1238,7 @@
     const head = el('button', 'think-head' + (active ? ' active' : ''));
     const top = el('span', 'tool-row-top');
     top.appendChild(iconEl('think', 'item-mark think-mark'));
-    top.appendChild(el('span', 'think-label' + (active ? ' shimmer' : ''), active ? '思考中...' : '已思考'));
+    top.appendChild(el('span', 'think-label' + (active ? ' active' : ''), active ? '思考中...' : '已思考'));
     head.appendChild(top);
     const excerpt = String(item.text || '').replace(/\s+/g, ' ').trim();
     if (excerpt) head.appendChild(el('span', 'tool-row-desc', excerpt));
@@ -1255,7 +1255,7 @@
     const head = el('button', 'tool-head ' + state);
     const top = el('span', 'tool-row-top');
     top.appendChild(iconEl(kind.icon, 'tool-icon'));
-    top.appendChild(el('span', 'tool-label' + (state === 'running' ? ' shimmer' : ''), kind.label));
+    top.appendChild(el('span', 'tool-label', kind.label));
     if (state === 'error') top.appendChild(el('span', 'tool-state-tag', '失败'));
     head.appendChild(top);
     if (call.summary) head.appendChild(el('span', 'tool-row-desc', call.summary));
@@ -1289,7 +1289,7 @@
     head.type = 'button';
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
     head.appendChild(iconEl('run', 'item-mark tool-group-icon'));
-    head.appendChild(el('span', 'tool-group-phrase' + (groupRunning ? ' shimmer' : ''), joinPast(phrases)));
+    head.appendChild(el('span', 'tool-group-phrase', joinPast(phrases)));
     head.appendChild(el('span', 'item-caret', '›'));
     const body = el('div', 'item-body tool-group-body');
     body.hidden = !open;
@@ -1309,7 +1309,7 @@
   function liveThinkRowEl() {
     const row = el('div', 'think-head live');
     row.appendChild(iconEl('think', 'item-mark think-mark'));
-    row.appendChild(el('span', 'think-label shimmer', '思考中...'));
+    row.appendChild(el('span', 'think-label active', '思考中...'));
     return row;
   }
 
