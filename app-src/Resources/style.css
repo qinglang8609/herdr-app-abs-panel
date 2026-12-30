@@ -495,7 +495,7 @@ body.start-mode .composer {
   padding: 8px 10px;
   border-radius: var(--radius-panel);
   border: 1px solid var(--line);
-  background: var(--chrome);
+  background: var(--panel);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
   color: var(--fg);
   font-size: var(--text-small);
@@ -1606,7 +1606,7 @@ body.start-mode .composer {
   flex-direction: column;
   overflow: hidden;
   border-radius: var(--radius-panel);
-  background: var(--chrome);
+  background: var(--panel);
   border: 1px solid var(--line);
   animation: pop-up 0.16s ease-out;
 }
@@ -1630,7 +1630,7 @@ body.start-mode .composer {
   overflow: hidden;
   border-radius: var(--radius-panel);
   border: 1px solid var(--line);
-  background: var(--chrome);
+  background: var(--panel);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
   z-index: 22;
   animation: pop-up 0.16s ease-out;
@@ -1748,7 +1748,7 @@ body.start-mode .composer {
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--muted);
-  background: var(--chrome);
+  background: var(--panel);
 }
 
 .machine-dot {
@@ -1908,7 +1908,7 @@ body.start-mode .composer {
   padding: 4px;
   border-radius: var(--radius-panel);
   border: 1px solid var(--line);
-  background: var(--chrome);
+  background: var(--panel);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
   animation: pop-up 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
