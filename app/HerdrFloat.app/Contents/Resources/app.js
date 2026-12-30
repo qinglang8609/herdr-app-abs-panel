@@ -282,7 +282,6 @@
   const thinkingBtn = document.getElementById('thinking-btn');
   const thinkingNameEl = document.getElementById('thinking-name');
   const metaPopover = document.getElementById('meta-popover');
-  const metaTitleEl = document.getElementById('meta-title');
   const metaOptionsEl = document.getElementById('meta-options');
   const todoBtn = document.getElementById('todo-btn');
   const todoCountEl = document.getElementById('todo-count');
@@ -444,7 +443,6 @@
       : { model: c.model || '', provider: c.modelProvider || '', thinking: c.thinking || '' };
     metaOptionsEl.textContent = '';
     if (metaOpen === 'model') {
-      metaTitleEl.textContent = '模型';
       const models = c.models || [];
       if (!models.length) {
         metaOptionsEl.appendChild(el('div', 'meta-empty', '读不到模型列表'));
@@ -474,7 +472,6 @@
       }
       return;
     }
-    metaTitleEl.textContent = '思考强度';
     const models = c.models || [];
     const matched = models.find((m) => m.id === sel.model && (!sel.provider || m.provider === sel.provider))
       || models.find((m) => m.id === sel.model);
@@ -1359,7 +1356,7 @@
     head.type = 'button';
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
     head.appendChild(iconEl('sparkle', 'process-mark'));
-    head.appendChild(el('span', 'process-label', running ? '处理中…' : '已完成，用时'));
+    head.appendChild(el('span', 'process-label' + (running ? ' shimmer' : ''), running ? '处理中…' : '已完成，用时'));
     const startTs = entry.startTs || (running ? Date.now() : 0);
     const durationText = running
       ? formatDuration(Date.now() - startTs, true)

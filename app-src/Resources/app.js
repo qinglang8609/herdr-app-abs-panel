@@ -282,7 +282,6 @@
   const thinkingBtn = document.getElementById('thinking-btn');
   const thinkingNameEl = document.getElementById('thinking-name');
   const metaPopover = document.getElementById('meta-popover');
-  const metaTitleEl = document.getElementById('meta-title');
   const metaOptionsEl = document.getElementById('meta-options');
   const todoBtn = document.getElementById('todo-btn');
   const todoCountEl = document.getElementById('todo-count');
@@ -444,7 +443,6 @@
       : { model: c.model || '', provider: c.modelProvider || '', thinking: c.thinking || '' };
     metaOptionsEl.textContent = '';
     if (metaOpen === 'model') {
-      metaTitleEl.textContent = '模型';
       const models = c.models || [];
       if (!models.length) {
         metaOptionsEl.appendChild(el('div', 'meta-empty', '读不到模型列表'));
@@ -474,7 +472,6 @@
       }
       return;
     }
-    metaTitleEl.textContent = '思考强度';
     const models = c.models || [];
     const matched = models.find((m) => m.id === sel.model && (!sel.provider || m.provider === sel.provider))
       || models.find((m) => m.id === sel.model);
