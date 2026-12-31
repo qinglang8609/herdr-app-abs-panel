@@ -2571,7 +2571,8 @@
     const currentChat = chat && chat.spaceId === state.selectedSpaceId ? chat : null;
     const pendingList = pendingBySpace.get(state.selectedSpaceId) || [];
     const questionnaires = currentChat ? (currentChat.questionnaires || []) : [];
-    const pendingKey = pendingList.map((p) => [p.id, p.state]);
+    // armed 决定要不要显示「待发送」，也要算进 key，否则到点那次刷新会被当成没变化而跳过。
+    const pendingKey = pendingList.map((p) => [p.id, p.state, p.armed ? 1 : 0]);
     const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, space && space.status, state.error || '', chatSeq, currentChat ? currentChat.error || '' : '', pendingKey, olderMessages.length, moreEarlier, earlierLoading, liveSeq]);
     if (key === lastChatRenderKey && !pendingScroll) return;
     // 拖选或已选中消息文字时不重建 DOM，免得选中被清掉/串成全选；等松开且选中消失再补渲染。
@@ -2748,19 +2749,32 @@
           build: () => markEnter(processGroupEl(entry, entry.running), entry.key, false),
         });
       }
+      const paintPending = (row, pending) => {
+        row.classList.toggle('pending', Boolean(pending.armed));
+        const bubble = row.firstElementChild;
+        let tag = bubble.querySelector('.pending-tag');
+        if (pending.armed) {
+          if (!tag) tag = el('div', 'pending-tag');
+          tag.textContent = pending.state === 'sending' ? '发送中…' : '待发送';
+          bubble.appendChild(tag);
+        } else if (tag) {
+          tag.remove();
+        }
+      };
       for (const pending of pendingList) {
         items.push({
           key: `pending:${pending.id}`,
-          sig: `${pending.state}:${pending.armed ? 'a' : 'h'}:${pending.text}`,
+          // 发送中 → 排队 → 显示「待发送」都原地改同一个节点，不重建，免得节点一换闪一下。
+          sig: pending.text,
           build: () => {
-            const row = el('div', 'msg user' + (pending.armed ? ' pending' : ''));
-            const bubble = el('div', 'bubble', pending.text);
-            if (pending.armed) {
-              bubble.appendChild(el('div', 'pending-tag', pending.state === 'sending' ? '发送中…' : '待发送'));
-            }
-            row.appendChild(bubble);
-            return markEnter(row, 'utext:' + pending.text, false);
+            const row = el('div', 'msg user');
+            row.appendChild(el('div', 'bubble', pending.text));
+            paintPending(row, pending);
+            // 自己发出的消息直接出现，不做淡入；记下这个 key，落盘后的正式消息也不再淡入。
+            seenEntryKeys.add('utext:' + pending.text);
+            return row;
           },
+          update: (node) => paintPending(node, pending),
         });
       }
       if (working && !hasRunningGroup && !liveUsable && (!lastMessage || lastMessage.role === 'user' || entries.every((entry) => entry.type !== 'activity'))) {
@@ -2789,6 +2803,7 @@
       const item = items[i];
       const prev = renderedItems[i];
       if (prev && prev.key === item.key && prev.sig === item.sig && prev.node.parentNode === messagesEl) {
+        if (item.update) item.update(prev.node);
         reused = i + 1;
         continue;
       }
@@ -2802,7 +2817,9 @@
       for (const old of renderedItems) {
         if (old.node.parentNode !== messagesEl) continue;
         const openBody = old.node.classList.contains('open') ? old.node.querySelector(':scope > .process-body') : null;
-        beforeByKey.set(old.key, { top: flip ? old.node.getBoundingClientRect().top : 0, openBody });
+        // 正在淡入的行位置还在变，量它只会量到一个假位移。
+        const entering = old.node.classList.contains('enter') || Boolean(old.node.style.transform);
+        beforeByKey.set(old.key, { top: flip && !entering ? old.node.getBoundingClientRect().top : 0, entering, openBody });
       }
     }
     for (let i = renderedItems.length - 1; i >= reused; i -= 1) {
@@ -2826,7 +2843,7 @@
         if (before.openBody && !item.node.classList.contains('open')) {
           animateBodyHeight(item.node.querySelector(':scope > .process-body'), false, before.openBody.offsetHeight);
         }
-        if (!flip) continue;
+        if (!flip || before.entering || item.node.classList.contains('enter') || item.node.style.transform) continue;
         const delta = before.top - item.node.getBoundingClientRect().top;
         if (Math.abs(delta) > 1) moved.push([item.node, delta]);
       }
