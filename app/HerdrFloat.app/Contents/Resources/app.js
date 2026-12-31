@@ -490,6 +490,7 @@
   let drafts = {};
   let liveStream = null;
   let ackedDone = {};
+  let collapsedMachines = new Set();
   let liveSeq = 0;
   let chatSeq = 0;
   let pendingLivePayload = null;
@@ -1676,10 +1677,39 @@
     post({ type: 'ackDone', id: space.id, sig });
   }
 
+  const SPACE_TINTS = ['#f2c14e', '#34b7a7', '#4a9eff', '#f0784a', '#b18cff', '#e86a92'];
+
+  function spaceTint(space) {
+    const name = String(space.name || '');
+    if (name === '~' || name === 'root') return SPACE_TINTS[0];
+    let h = 0;
+    for (const ch of String(space.id || name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return SPACE_TINTS[h % SPACE_TINTS.length];
+  }
+
+  function folderIconSvg(tint) {
+    return `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" style="display:block"><path d="M1.6 4c0-.75.6-1.35 1.35-1.35h3.1l1.35 1.5h5.75c.75 0 1.35.6 1.35 1.35v6.15c0 .75-.6 1.35-1.35 1.35h-10.2c-.75 0-1.35-.6-1.35-1.35z" fill="${tint}"/><path d="M1.6 5.6h12.5" stroke="rgba(0,0,0,.22)" stroke-width="1.1"/><path d="M4.2 8.7h5.2M4.2 10.8h3.4" stroke="rgba(255,255,255,.72)" stroke-width="1.05" stroke-linecap="round"/></svg>`;
+  }
+
+  function machineIconSvg(local) {
+    if (local) {
+      return '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.4" width="12" height="8.4" rx="1.6"/><path d="M5.2 13.4h5.6M8 10.8v2.6"/></svg>';
+    }
+    return '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="4.3" rx="1.2"/><rect x="2.2" y="9.5" width="11.6" height="4.3" rx="1.2"/><path d="M4.6 4.35h.01M4.6 11.65h.01M7.4 4.35h2.2M7.4 11.65h2.2"/></svg>';
+  }
+
+  function agentGlyphHtml(app) {
+    const key = String(app || '').toLowerCase();
+    if (key === 'pi') {
+      return '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="M2.2 3.5h7.6M4.2 3.5v5.1a1 1 0 0 1-1 1M7.8 3.5v5.5"/></svg>';
+    }
+    return el('span', '', glyphFor(app)).outerHTML;
+  }
+
   function renderSpaces() {
     if (!state) return;
     const container = document.getElementById('spaces');
-    const key = JSON.stringify([state.spaces, state.machines, state.selectedSpaceId, ackedDone]);
+    const key = JSON.stringify([state.spaces, state.machines, state.selectedSpaceId, ackedDone, [...collapsedMachines]]);
     if (key === renderedSpacesKey) return;
     renderedSpacesKey = key;
     const previousScroll = container.scrollTop;
@@ -1718,16 +1748,37 @@
     }
 
     for (const group of groups) {
-      const head = el('div', 'machine-head');
+      const collapsed = collapsedMachines.has(group.machine);
+      const head = el('button', 'machine-head' + (collapsed ? ' collapsed' : ''));
+      head.type = 'button';
+      head.title = group.connected ? `${group.label} · 已连接` : `${group.label} · ${state.machines[group.machine] || '未连接'}`;
+      const machineIcon = el('span', 'machine-icon');
+      machineIcon.innerHTML = machineIconSvg(group.machine === '');
+      head.appendChild(machineIcon);
+      head.appendChild(el('span', 'machine-name', group.label));
       const dot = el('span', 'machine-dot' + (group.connected ? ' connected' : ''));
       dot.title = group.connected ? '已连接' : (state.machines[group.machine] || '未连接');
-      head.append(dot, el('span', '', group.label));
+      head.appendChild(dot);
+      const chevron = el('span', 'machine-chevron');
+      chevron.innerHTML = '<svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.4 3.7 2.6 2.6 2.6-2.6"/></svg>';
+      head.appendChild(chevron);
+      head.addEventListener('click', () => {
+        if (collapsedMachines.has(group.machine)) collapsedMachines.delete(group.machine);
+        else collapsedMachines.add(group.machine);
+        renderedSpacesKey = '';
+        renderSpaces();
+      });
       container.appendChild(head);
+      if (collapsed) continue;
 
+      const list = el('div', 'space-group-list');
       for (const space of group.spaces) {
         const row = el('button', 'space-row' + (space.id === state.selectedSpaceId ? ' selected' : ''));
         row.type = 'button';
         row.title = space.machine ? `${space.name} · ${space.machine}` : `${space.name} · 本机`;
+        const wsIcon = el('span', 'space-tint-icon');
+        wsIcon.innerHTML = folderIconSvg(spaceTint(space));
+        row.appendChild(wsIcon);
         row.appendChild(el('span', 'space-name', space.name || '未命名'));
         if (space.agents && space.agents.length) {
           const dots = el('span', 'agent-dots');
@@ -1738,7 +1789,11 @@
             const shown = status === 'done' && (space.id === state.selectedSpaceId || acked) ? 'idle' : status;
             const wrap = el('span', 'agent ' + shown);
             wrap.title = `${agent.app || 'agent'} · ${statusLabel(status)}`;
-            wrap.append(el('span', 'agent-spin'), el('span', 'agent-core', glyphFor(agent.app)));
+            const spin = el('span', 'agent-spin');
+            spin.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M12 2.4a9.6 9.6 0 0 1 9.6 9.6"/></svg>';
+            const core = el('span', 'agent-core');
+            core.innerHTML = agentGlyphHtml(agent.app);
+            wrap.append(spin, core);
             dots.appendChild(wrap);
           }
           row.appendChild(dots);
@@ -1751,8 +1806,9 @@
           if (space.id !== state.selectedSpaceId) post({ type: 'selectSpace', id: space.id });
           if (inputEl && !inputEl.disabled) inputEl.focus();
         });
-        container.appendChild(row);
+        list.appendChild(row);
       }
+      container.appendChild(list);
     }
     container.scrollTop = previousScroll;
   }
