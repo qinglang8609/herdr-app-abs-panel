@@ -665,6 +665,13 @@
             startSelDirty = true;
             renderMeta();
           } else {
+            // 先在界面上立即显示所选模型，再通知终端；会话文件刷新回来后以真实值为准。
+            if (chat && chat.spaceId === space.id) {
+              chat.model = m.id;
+              chat.modelProvider = m.provider;
+              lastMetaOptionsKey = '';
+              renderMeta();
+            }
             post({ type: 'setModel', terminal: space.terminal, provider: m.provider, id: m.id });
           }
         });
@@ -689,6 +696,12 @@
           startSelDirty = true;
           renderMeta();
         } else {
+          // 先在界面上立即显示所选强度，再通知终端；会话文件刷新回来后以真实值为准。
+          if (chat && chat.spaceId === space.id) {
+            chat.thinking = level;
+            lastMetaOptionsKey = '';
+            renderMeta();
+          }
           post({ type: 'setThinking', terminal: space.terminal, level });
         }
       });
