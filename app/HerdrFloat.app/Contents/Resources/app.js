@@ -505,6 +505,13 @@
   let olderSpaceId = null;
   let moreEarlier = null;
   let earlierLoading = false;
+  const chatCache = new Map();
+  const CHAT_CACHE_MAX = 8;
+  function touchChatCache(spaceId, entry) {
+    chatCache.delete(spaceId);
+    chatCache.set(spaceId, entry);
+    while (chatCache.size > CHAT_CACHE_MAX) chatCache.delete(chatCache.keys().next().value);
+  }
 
   // hc send 会给经 API 送进终端的消息包一层 <hc from="主机/ppid:123">…</hc>，气泡显示时剥掉。
   function stripHcTag(text) {
@@ -1292,11 +1299,23 @@
     for (const spaceId of [...pendingBySpace.keys()]) {
       if (!liveSpaces.has(spaceId)) pendingBySpace.delete(spaceId);
     }
+    for (const spaceId of [...chatCache.keys()]) {
+      if (!liveSpaces.has(spaceId)) chatCache.delete(spaceId);
+    }
     for (const [id, draft] of [...qDrafts]) {
       if (draft.spaceId && !liveSpaces.has(draft.spaceId)) qDrafts.delete(id);
     }
     if (previousSelection !== state.selectedSpaceId) {
-      chat = null;
+      // 切换工作区：先复用内存里该工作区上次的聊天快照，Swift 后台刷新回来再替换。
+      const cached = state.selectedSpaceId ? chatCache.get(state.selectedSpaceId) : null;
+      if (cached) touchChatCache(state.selectedSpaceId, cached);
+      chat = cached ? cached.chat : null;
+      olderMessages = cached ? cached.olderMessages.slice() : [];
+      moreEarlier = cached ? cached.moreEarlier : null;
+      olderSpaceId = cached ? cached.chat.spaceId : null;
+      earlierLoading = false;
+      seenEntryKeys = new Set();
+      seenPartKeys = new Set();
       historyIndex = -1;
       historyDraft = '';
       resetLiveSmooth();
@@ -1305,7 +1324,7 @@
       closeSuggest();
       lastChatRenderKey = '';
       pendingScroll = true;
-      scrollOnChatLoad = true;
+      scrollOnChatLoad = !cached;
       followBottom = true;
     }
     document.getElementById('conn-error').textContent = state.error || '';
@@ -1329,8 +1348,21 @@
       seenEntryKeys = new Set();
       seenPartKeys = new Set();
     }
+    // 空占位 DTO 不覆盖已有缓存，避免切换瞬间把内容冲成空白。
+    const isEmpty = (next.messages || []).length === 0
+      && (next.questionnaires || []).length === 0
+      && !next.error
+      && !(next.models || []).length
+      && !next.todo;
+    if (isEmpty && chatCache.has(next.spaceId)) return;
     chat = next;
     chatSeq += 1;
+    touchChatCache(next.spaceId, {
+      chat: next,
+      olderMessages: (olderSpaceId === next.spaceId ? olderMessages : []).slice(),
+      moreEarlier: olderSpaceId === next.spaceId ? moreEarlier : null,
+      at: Date.now(),
+    });
     const openIds = new Set((next.questionnaires || []).map((q) => q.toolCallId));
     for (const [id, draft] of qDrafts) {
       if (draft.spaceId === next.spaceId && !openIds.has(id)) qDrafts.delete(id);
@@ -2927,6 +2959,10 @@
     const beforeTop = messagesEl.scrollTop;
     olderMessages = incoming.concat(olderMessages);
     moreEarlier = Boolean(payload.hasEarlier);
+    if (chat) {
+      const entry = chatCache.get(chat.spaceId);
+      if (entry) touchChatCache(chat.spaceId, { ...entry, olderMessages: olderMessages.slice(), moreEarlier, at: Date.now() });
+    }
     suppressEnterOnce = true;
     suppressNewMsgOnce = true;
     lastChatRenderKey = '';

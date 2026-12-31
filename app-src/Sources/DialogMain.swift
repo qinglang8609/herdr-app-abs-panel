@@ -497,9 +497,6 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 workQueue.async {
                     _ = runProcess(herdrApp, ["do", "space.select", "--id", id], timeout: 8)
                 }
-                let loading = ChatDTO(spaceId: id, terminal: selectedSpace()?.terminal,
-                                      status: selectedSpace()?.status, messages: [], questionnaires: [], error: nil)
-                pushChat(loading, force: true)
                 requestChat()
             }
         case "dragStart":
