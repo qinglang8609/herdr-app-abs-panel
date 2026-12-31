@@ -899,21 +899,7 @@ body.start-mode .composer {
 }
 
 .process-caret {
-  flex: none;
-  color: var(--dim);
-  font-size: var(--text-ui);
-  line-height: 1;
-  opacity: 0;
-  transition: transform 0.15s ease, opacity 0.15s ease;
-}
-
-.process-head:hover .process-caret,
-.process-head:focus-visible .process-caret {
-  opacity: 0.8;
-}
-
-.process-group.open .process-caret {
-  transform: rotate(90deg);
+  display: none;
 }
 
 .process-body {
@@ -970,22 +956,7 @@ body.start-mode .composer {
 }
 
 .item-caret {
-  flex: none;
-  margin-left: auto;
-  color: var(--dim);
-  font-size: var(--text-ui);
-  line-height: 1;
-  opacity: 0;
-  transition: transform 0.15s ease, opacity 0.15s ease;
-}
-
-.item-head:hover .item-caret,
-.item-head:focus-visible .item-caret {
-  opacity: 0.8;
-}
-
-.item.open > .item-head .item-caret {
-  transform: rotate(90deg);
+  display: none;
 }
 
 .item-body {

@@ -1701,7 +1701,7 @@
   function agentGlyphHtml(app) {
     const key = String(app || '').toLowerCase();
     if (key === 'pi') {
-      return '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="M2.2 3.5h7.6M4.2 3.5v5.1a1 1 0 0 1-1 1M7.8 3.5v5.5"/></svg>';
+      return '<svg viewBox="0 0 800 800" width="12" height="12" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z"/><path d="M517.36 400H634.72V634.72H517.36Z"/></svg>';
     }
     return el('span', '', glyphFor(app)).outerHTML;
   }

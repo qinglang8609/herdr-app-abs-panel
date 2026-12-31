@@ -38,6 +38,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private var liveBusy = false
     private var lastRemoteLivePoll = Date.distantPast
     private var lastLiveJSON: String?
+    private var lastAckJSON: String?
     private var liveShown = false
     private var parentTimer: Timer?
     private var closing = false
@@ -202,6 +203,31 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         defaults?.synchronize()
     }
 
+    private var ackFileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/herdr-app/herdrfloat-ack.json")
+    }
+
+    private func readAckFile() -> [String: String] {
+        guard let data = try? Data(contentsOf: ackFileURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return [:] }
+        return obj
+    }
+
+    private func writeAckFile(_ map: [String: String]) {
+        if let data = try? JSONSerialization.data(withJSONObject: map, options: [.sortedKeys]) {
+            try? data.write(to: ackFileURL, options: .atomic)
+        }
+    }
+
+    private func pushAckFileIfChanged() {
+        let map = readAckFile()
+        let json = Logic.encodeJSON(map)
+        if json == lastAckJSON { return }
+        lastAckJSON = json
+        ackedDone = map
+        evaluate("if (window.onAckedDone) window.onAckedDone(\(json));")
+    }
+
     private func setupPanel() {
         let size = restoredDialogSize()
         let anchorPoint = NSPoint(x: anchorX, y: anchorY)
@@ -224,9 +250,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         panel = DialogPanel(contentRect: target, styleMask: [.borderless, .resizable, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         pinned = defaults?.bool(forKey: "dialogPinned") ?? UserDefaults.standard.bool(forKey: "dialogPinned")
-        if let saved = defaults?.dictionary(forKey: "dialogAckedDone") as? [String: String] {
-            ackedDone = saved
-        }
+        ackedDone = readAckFile()
         panel.level = pinned ? .floating : .normal
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -361,6 +385,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 self.lastState = snapshot
                 self.ensureSelection()
                 self.pushState()
+                self.pushAckFileIfChanged()
             }
         }
     }
@@ -558,7 +583,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             pushState()
             if let dto = lastChat, dto.spaceId == selectedSpaceId { pushChat(dto, force: true) }
             evaluate("if (window.onPinned) window.onPinned(\(pinned ? "true" : "false"));")
-            evaluate("if (window.onAckedDone) window.onAckedDone(\(Logic.encodeJSON(ackedDone)));")
+            pushAckFileIfChanged()
             evaluate("if (window.onDialogShown) window.onDialogShown();")
         case "newSpace":
             let machine = body["machine"] as? String ?? ""
@@ -571,12 +596,18 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             }
         case "ackDone":
             guard let id = body["id"] as? String, let sig = body["sig"] as? String else { return }
-            ackedDone[id] = sig
-            defaults?.set(ackedDone, forKey: "dialogAckedDone")
+            var map = readAckFile()
+            map[id] = sig
+            ackedDone = map
+            writeAckFile(map)
+            lastAckJSON = Logic.encodeJSON(map)
         case "unackDone":
             guard let id = body["id"] as? String else { return }
-            ackedDone.removeValue(forKey: id)
-            defaults?.set(ackedDone, forKey: "dialogAckedDone")
+            var map = readAckFile()
+            map.removeValue(forKey: id)
+            ackedDone = map
+            writeAckFile(map)
+            lastAckJSON = Logic.encodeJSON(map)
         case "setPinned":
             let on = (body["pinned"] as? Bool) ?? false
             pinned = on

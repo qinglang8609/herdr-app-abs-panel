@@ -5,7 +5,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, agents, machines, panes, focused, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
+import { spaces, agents, machines, panes, focused, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, writeTextFile } from "herdr";
 import { SPACE_ICONS } from "./space-icons.js";
 import { isMaterialIcon, materialPath } from "./space-icons-material.js";
 
@@ -93,6 +93,7 @@ export default class Spaces extends View {
     this.wasFocused = {}; // address -> 上一次是否聚焦（点进 pane 就清蓝圈）
     this.wasSel = null; // 聚焦终端的选区，变了就当你在这块 pane 里动过鼠标
     this.fresh = {}; // address -> true：刚干完活、还没点开看（圆圈显蓝）
+    this.ack = {}; // spaceId -> done 签名：与浮动窗共享的已读记录（herdrfloat-ack.json）
     this.pressed = null;
     this.over = null;
     this.machines = [];
@@ -101,6 +102,8 @@ export default class Spaces extends View {
     this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]"));
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => this.refreshMachines(cx));
+    this.loadAck(cx);
+    cx.timer.every(800, (cx) => this.loadAck(cx));
     // `git status` walks the whole tree, on another machine a process there:
     // only when its answer could have changed (see `due`).
     cx.timer.every(1000, (cx) => this.checkNew(cx));
@@ -450,15 +453,45 @@ export default class Spaces extends View {
     return (agents() || []).map((a) => `${a.address}:${a.status}:${a.since ?? ""}`).join(",");
   }
 
-  // 清掉一组 agent 的「刚干完」蓝圈；记下 dismissed，主窗口后台切过工作区（浮动窗点击）
-  // 时 core 仍报 done 也不会再把蓝圈亮回来。又开工或出现新的 done（since 变化）才重新提示。
+  ackPath() { return `${appHome()}/herdrfloat-ack.json`; }
+
+  doneSig(spaceId) {
+    return (agents() || [])
+      .filter((a) => a.space === spaceId && a.status === "done")
+      .map((a) => `${a.app || ""}:done`)
+      .sort()
+      .join("|");
+  }
+
+  async loadAck(cx) {
+    let map = {};
+    try {
+      const text = await readTextFile(this.ackPath());
+      if (text) map = JSON.parse(text) || {};
+    } catch (_) { map = {}; }
+    if (JSON.stringify(map) !== JSON.stringify(this.ack || {})) {
+      this.ack = map;
+      if (cx) cx.notify();
+    }
+  }
+
+  async saveAck(map) {
+    try { await writeTextFile(this.ackPath(), JSON.stringify(map), null); } catch (_) {}
+  }
+
+  // 点开工作区/agent 时清蓝圈，并写入与浮动窗共享的已读记录；两边轮询同一文件保持一致。
   ackAgents(list) {
     this.fresh = this.fresh || {};
-    this.dismissed = this.dismissed || {};
+    const map = { ...(this.ack || {}) };
     for (const a of list || []) {
       this.fresh[a.address] = false;
-      if (a.status === "done") this.dismissed[a.address] = true;
+      if (a.status === "done") {
+        const sig = this.doneSig(a.space);
+        if (sig) map[a.space] = sig;
+      }
     }
+    this.ack = map;
+    void this.saveAck(map);
   }
 
   // core 的 done 一亮就被「看过」转成 idle，所以自己记住：干完活的 agent 留一个蓝圈
@@ -466,7 +499,7 @@ export default class Spaces extends View {
   trackAgents() {
     let seen = false;
     this.fresh = this.fresh || {};
-    this.dismissed = this.dismissed || {};
+    this.ack = this.ack || {};
     const activeSpace = (spaces() || []).find((s) => s.active)?.id ?? null;
     const firstTrack = this.wasActiveSpace === undefined;
     const activeChanged = !firstTrack && activeSpace !== this.wasActiveSpace;
@@ -478,7 +511,15 @@ export default class Spaces extends View {
     for (const a of agents() || []) {
       const prev = this.wasStatus[a.address];
       const st = a.status;
-      if (st !== "done") delete this.dismissed[a.address];
+      if (st !== "done" && this.ack[a.space]) {
+        const sig = this.doneSig(a.space);
+        if (!sig) {
+          const map = { ...this.ack };
+          delete map[a.space];
+          this.ack = map;
+          void this.saveAck(map);
+        }
+      }
       // 只在状态真的变了时动 fresh：core 会一直报 done，否则你点掉之后下一秒又亮回来。
       if (st !== prev) {
         if (st === "done" || (prev === "working" && st === "idle")) this.fresh[a.address] = true;
@@ -492,7 +533,9 @@ export default class Spaces extends View {
       // 点进这个 pane 就算看过了：刚干完的蓝圈清掉。只在焦点刚进来时清，
       // 否则一直聚焦着的 pane 里干完活，蓝圈会立刻被抹掉。
       if (a.focused && (!this.wasFocused[a.address] || selChanged)) {
-        if (this.fresh[a.address] || (st === "done" && !this.dismissed[a.address])) seen = true;
+        const ack = this.ack[a.space];
+        const dismissed = Boolean(ack && this.doneSig(a.space) === ack);
+        if (this.fresh[a.address] || (st === "done" && !dismissed)) seen = true;
         this.ackAgents([a]);
       }
       // 聚焦变了就重画：切进来要立刻熄灭，切走要立刻亮。
@@ -529,8 +572,8 @@ export default class Spaces extends View {
         const st = a.status;
         // 边框颜色表示状态，和左侧 Agents 列表同一套：done 蓝、blocked 蓝、其余灰。
         // core 的 done 一亮就被「看过」转成 idle，所以用 this.fresh 记住「刚干完还没看」。
-        this.dismissed = this.dismissed || {};
-        const dismissed = Boolean(this.dismissed[a.address]);
+        const ack = (this.ack || {})[a.space];
+        const dismissed = Boolean(ack && this.doneSig(a.space) === ack);
         const fresh = Boolean(this.fresh[a.address]);
         const flagged = !dismissed && (st === "done" || fresh);
         const wide = st === "blocked" || flagged;
