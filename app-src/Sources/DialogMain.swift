@@ -40,6 +40,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private var liveShown = false
     private var parentTimer: Timer?
     private var closing = false
+    private var pinned = false
     private var petRelaunched = false
     private var quittingWithHerdr = false
 
@@ -220,7 +221,8 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
         panel = DialogPanel(contentRect: target, styleMask: [.borderless, .resizable, .nonactivatingPanel],
                             backing: .buffered, defer: false)
-        panel.level = .normal
+        pinned = defaults?.bool(forKey: "dialogPinned") ?? UserDefaults.standard.bool(forKey: "dialogPinned")
+        panel.level = pinned ? .floating : .normal
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -533,7 +535,16 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         case "ready":
             pushState()
             if let dto = lastChat, dto.spaceId == selectedSpaceId { pushChat(dto, force: true) }
+            evaluate("if (window.onPinned) window.onPinned(\(pinned ? "true" : "false"));")
             evaluate("if (window.onDialogShown) window.onDialogShown();")
+        case "setPinned":
+            let on = (body["pinned"] as? Bool) ?? false
+            pinned = on
+            defaults?.set(on, forKey: "dialogPinned")
+            UserDefaults.standard.set(on, forKey: "dialogPinned")
+            defaults?.synchronize()
+            panel?.level = on ? .floating : .normal
+            if on { panel?.orderFrontRegardless() }
         case "closeDialog":
             closeAndQuit()
         case "selectSpace":

@@ -434,6 +434,7 @@
   const thinkingNameEl = document.getElementById('thinking-name');
   const metaPopover = document.getElementById('meta-popover');
   const metaOptionsEl = document.getElementById('meta-options');
+  const pinBtn = document.getElementById('pin-btn');
   const todoBtn = document.getElementById('todo-btn');
   const todoCountEl = document.getElementById('todo-count');
   const todoPopover = document.getElementById('todo-popover');
@@ -2794,6 +2795,24 @@
   });
 
   document.getElementById('close-btn').addEventListener('click', () => { flushDraft(); post({ type: 'closeDialog' }); });
+
+  if (pinBtn) {
+    pinBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const next = pinBtn.getAttribute('aria-pressed') !== 'true';
+      pinBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
+      pinBtn.title = next ? '取消固定' : '固定在最上层';
+      pinBtn.setAttribute('aria-label', next ? '取消固定' : '固定在最上层');
+      post({ type: 'setPinned', pinned: next });
+    });
+  }
+  window.onPinned = (pinned) => {
+    if (!pinBtn) return;
+    const on = Boolean(pinned);
+    pinBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    pinBtn.title = on ? '取消固定' : '固定在最上层';
+    pinBtn.setAttribute('aria-label', on ? '取消固定' : '固定在最上层');
+  };
 
   const toggleWorkspacePopover = (event) => {
     event.stopPropagation();
