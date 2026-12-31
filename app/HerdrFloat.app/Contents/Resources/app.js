@@ -2455,7 +2455,21 @@
     if (!working && liveSmooth.raf) { cancelAnimationFrame(liveSmooth.raf); liveSmooth.raf = 0; }
     const visibleLive = working ? visibleLiveStream() : null;
     const liveUsable = Boolean(working && visibleLive && currentChat && visibleLive.role === 'assistant');
-    if (liveUsable) messages.push(visibleLive);
+    if (liveUsable) {
+      // 正在进行的消息可能已经写进会话文件：与末尾那条助手消息同源时替换它，不再重复追加一行。
+      const liveBlocks = visibleLive.blocks || [];
+      const liveToolIds = new Set(liveBlocks.filter((b) => b && b.type === 'tool' && b.tool && b.tool.id).map((b) => b.tool.id));
+      const liveThinkTail = liveBlocks.filter((b) => b && b.type === 'thinking').map((b) => String(b.text || '')).join('').replace(/^…/, '').slice(-120);
+      const lastLive = messages[messages.length - 1];
+      const sameAsLast = lastLive && lastLive.role === 'assistant' && (lastLive.blocks || []).some((b) => {
+        if (!b) return false;
+        if (b.type === 'tool' && b.tool && liveToolIds.size && liveToolIds.has(b.tool.id)) return true;
+        if (b.type === 'thinking' && liveThinkTail) return String(b.text || '').includes(liveThinkTail);
+        return false;
+      });
+      if (sameAsLast) messages[messages.length - 1] = visibleLive;
+      else messages.push(visibleLive);
+    }
 
     // 组装渲染项：每项带稳定 key 与签名，签名没变的复用旧节点（增量更新，不整块重建）。
     const items = [];
