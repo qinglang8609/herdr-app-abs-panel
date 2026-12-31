@@ -1671,8 +1671,8 @@
     return `${phrases[0]}、${phrases[1]}、${phrases[2]}等`;
   }
 
-  function toggleableItem(key, head, body, caretHost, fill) {
-    const open = Boolean(itemToggles.get(key));
+  function toggleableItem(key, head, body, caretHost, fill, defaultOpen = false) {
+    const open = itemToggles.has(key) ? Boolean(itemToggles.get(key)) : Boolean(defaultOpen);
     const item = el('div', 'item' + (open ? ' open' : ''));
     head.classList.add('item-head');
     head.type = 'button';
@@ -1694,6 +1694,10 @@
       item.classList.toggle('open', next);
       head.setAttribute('aria-expanded', next ? 'true' : 'false');
       itemToggles.set(key, next);
+      if (key.startsWith('think:')) {
+        const desc = head.querySelector('.tool-row-desc');
+        if (desc) desc.classList.toggle('is-unpainted', next);
+      }
     });
     item.appendChild(head);
     item.appendChild(body);
@@ -1707,18 +1711,22 @@
   }
 
   function thinkItemEl(item, active) {
+    const open = itemToggles.has(item.key) ? Boolean(itemToggles.get(item.key)) : Boolean(active);
     const head = el('button', 'think-head' + (active ? ' active' : ''));
     const top = el('span', 'tool-row-top');
     top.appendChild(iconEl('think', 'item-mark think-mark'));
     top.appendChild(el('span', 'think-label' + (active ? ' active' : ''), active ? '思考中...' : '已思考'));
     head.appendChild(top);
     const excerpt = visibleThinkingExcerpt(item.text);
-    if (excerpt) head.appendChild(el('span', 'tool-row-desc', excerpt));
+    if (excerpt) {
+      // 正文展开时摘录留位但不显示（与 PI-Desktop 一致），避免和正文重复、也避免宽度跳动。
+      head.appendChild(el('span', 'tool-row-desc' + (open ? ' is-unpainted' : ''), excerpt));
+    }
     const body = el('div', 'think-body bubble');
     return toggleableItem(item.key, head, body, top, () => {
       if (item.text) appendMarkdown(body, item.text);
       else body.appendChild(el('div', 'item-empty', '没有思考内容'));
-    });
+    }, active);
   }
 
   function toolItemEl(call, live) {
@@ -1764,6 +1772,7 @@
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
     head.appendChild(iconEl('run', 'item-mark tool-group-icon'));
     head.appendChild(el('span', 'tool-group-phrase', joinPast(phrases)));
+    if (run.length > 1) head.appendChild(el('span', 'tool-group-count', run.length + ' 次操作'));
     head.appendChild(el('span', 'item-caret', '›'));
     const body = el('div', 'item-body tool-group-body');
     body.hidden = !open;
@@ -1785,13 +1794,6 @@
     group.appendChild(head);
     group.appendChild(body);
     return group;
-  }
-
-  function liveThinkRowEl() {
-    const row = el('div', 'think-head live');
-    row.appendChild(iconEl('think', 'item-mark think-mark'));
-    row.appendChild(el('span', 'think-label active', '思考中...'));
-    return row;
   }
 
   function formatDuration(ms, forceZero) {
@@ -1835,14 +1837,19 @@
   }
 
   // 过程组：连续的 thinking / 工具调用折成一条带用时的标题；正文不折，按原顺序单独成段。
-  function processGroupEl(entry, running, liveThinking) {
+  function processGroupEl(entry, running) {
     const open = groupToggles.has(entry.key) ? groupToggles.get(entry.key) : running;
     const group = el('div', 'process-group' + (open ? ' open' : '') + (running ? ' running' : ''));
     const head = el('button', 'process-head');
     head.type = 'button';
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
     head.appendChild(iconEl('sparkle', 'process-mark'));
-    head.appendChild(el('span', 'process-label' + (running ? ' shimmer' : ''), running ? '处理中…' : '已完成，用时'));
+    const parts = entry.parts || [];
+    const lastPart = parts[parts.length - 1];
+    const onlyThinking = parts.length > 0 && parts.every((part) => part.type === 'thinking');
+    const thinkingNow = running && Boolean(lastPart && lastPart.type === 'thinking');
+    const label = running ? (thinkingNow ? '思考中…' : '处理中…') : (onlyThinking ? '已思考，用时' : '已完成，用时');
+    head.appendChild(el('span', 'process-label' + (running ? ' shimmer' : ''), label));
     const startTs = entry.startTs || (running ? Date.now() : 0);
     const durationText = running
       ? formatDuration(Date.now() - startTs, true)
@@ -1855,8 +1862,6 @@
     head.appendChild(el('span', 'process-caret', '›'));
     const body = el('div', 'process-body');
     body.hidden = !open;
-    const parts = entry.parts || [];
-    const lastPart = parts[parts.length - 1];
     let bodyBuilt = false;
     const buildBody = () => {
       if (bodyBuilt) return;
@@ -1885,7 +1890,6 @@
         }
         index = next;
       }
-      if (liveThinking) body.appendChild(liveThinkRowEl());
     };
     if (open) buildBody();
     head.addEventListener('click', () => {
@@ -1955,10 +1959,10 @@
       || (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80);
     const liveMessages = space && space.terminal && currentChat ? currentChat.messages : [];
     const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages.slice();
-    const visibleLive = visibleLiveStream();
-    const liveUsable = Boolean(visibleLive && currentChat && visibleLive.role === 'assistant');
-    if (liveUsable) messages.push(visibleLive);
     const working = Boolean(space && space.status === 'working');
+    const visibleLive = working ? visibleLiveStream() : null;
+    const liveUsable = Boolean(working && visibleLive && currentChat && visibleLive.role === 'assistant');
+    if (liveUsable) messages.push(visibleLive);
 
     // 组装渲染项：每项带稳定 key 与签名，签名没变的复用旧节点（增量更新，不整块重建）。
     const items = [];
@@ -2071,16 +2075,13 @@
           continue;
         }
         const parts = entry.parts || [];
-        const lastPart = parts[parts.length - 1];
-        const pendingTools = parts.some((part) => part.type === 'tool' && part.call.state === 'pending');
-        const liveThink = entry.running && (!lastPart || lastPart.type !== 'thinking') && !pendingTools;
         const partsSig = parts.map((part) => part.type === 'thinking'
           ? 'k:' + part.key + ':' + (part.text || '').length
           : 't:' + (part.call.id || part.call.name) + ':' + part.call.state + ':' + (part.call.output || '').length).join('|');
         items.push({
           key: entry.key,
-          sig: `${entry.running ? 1 : 0}:${liveThink ? 1 : 0}:${entry.startTs || 0}:${entry.endTs || 0}:${partsSig}`,
-          build: () => markEnter(processGroupEl(entry, entry.running, liveThink), entry.key, false),
+          sig: `${entry.running ? 1 : 0}:${entry.startTs || 0}:${entry.endTs || 0}:${partsSig}`,
+          build: () => markEnter(processGroupEl(entry, entry.running), entry.key, false),
         });
       }
       for (const pending of pendingList) {
@@ -2102,7 +2103,7 @@
         items.push({
           key: 'live-turn',
           sig: 'live',
-          build: () => markEnter(processGroupEl({ key: 'live-turn', parts: [], startTs: lastUserTs || Date.now(), endTs: 0 }, true, true), 'live-turn', false),
+          build: () => markEnter(processGroupEl({ key: 'live-turn', parts: [], startTs: lastUserTs || Date.now(), endTs: 0 }, true), 'live-turn', false),
         });
       }
       for (const questionnaire of questionnaires) {

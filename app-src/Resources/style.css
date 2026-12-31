@@ -1097,6 +1097,10 @@ body.start-mode .composer {
   font-size: var(--text-tiny);
 }
 
+.tool-row-desc.is-unpainted {
+  visibility: hidden;
+}
+
 .tool-row-desc {
   display: block;
   width: 100%;
@@ -1141,6 +1145,14 @@ body.start-mode .composer {
   white-space: nowrap;
   color: var(--muted);
   font-size: 12px;
+}
+
+.tool-group-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--dim);
+  font-size: var(--text-tiny);
+  font-variant-numeric: tabular-nums;
 }
 
 .tool-group-body {
