@@ -310,7 +310,13 @@ final class Backend {
         case "delta":
             let kind = obj["k"] as? String ?? ""
             let delta = obj["d"] as? String ?? ""
-            if kind == "thinking" { state.thinking += delta } else if kind == "text" { state.text += delta }
+            if kind == "thinking" {
+                state.thinking += delta
+                if state.thinking.count > 12000 { state.thinking = String(state.thinking.suffix(12000)) }
+            } else if kind == "text" {
+                state.text += delta
+                if state.text.count > 40000 { state.text = String(state.text.suffix(40000)) }
+            }
         case "tool":
             let phase = obj["ph"] as? String ?? ""
             let id = obj["id"] as? String ?? ""
@@ -383,9 +389,9 @@ final class Backend {
         }
         guard !state.text.isEmpty || !state.thinking.isEmpty || !state.toolOrder.isEmpty else { return nil }
         var blocks: [ChatBlockDTO] = []
-        let think = Logic.clip(state.thinking, 3500)
+        let think = Logic.clipTail(state.thinking, 3500)
         if !think.isEmpty { blocks.append(ChatBlockDTO(type: "thinking", text: think, tool: nil)) }
-        let text = Logic.clip(state.text, 12000)
+        let text = Logic.clipTail(state.text, 12000)
         if !text.isEmpty { blocks.append(ChatBlockDTO(type: "text", text: text, tool: nil)) }
         for id in state.toolOrder {
             if let tool = state.tools[id] { blocks.append(ChatBlockDTO(type: "tool", text: nil, tool: tool)) }

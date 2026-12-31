@@ -305,6 +305,11 @@ enum Logic {
         text.count > limit ? String(text.prefix(limit)) + "…" : text
     }
 
+    // 流式内容只保留最新的尾部，避免超过上限后画面停在开头看不到最新思考/正文。
+    static func clipTail(_ text: String, _ limit: Int) -> String {
+        text.count > limit ? "…" + String(text.suffix(limit)) : text
+    }
+
     // 展开工具行时展示的输入：单个字符串参数直接给原值（命令/路径），多参数给排好序的 JSON。
     static func toolDetail(_ arguments: [String: Any]?) -> String {
         guard let arguments = arguments, !arguments.isEmpty else { return "" }
@@ -747,6 +752,8 @@ enum Logic {
         }
         check(piSlug(forCwd: "/Users/fanchao/Code/herdr_app") == "--Users-fanchao-Code-herdr_app--", "slug keeps underscore")
         check(piSlug(forCwd: "/tmp/") == "--tmp--", "slug trims trailing slash")
+        check(clipTail("abcdef", 3) == "…def", "clipTail keeps latest tail")
+        check(clipTail("abc", 3) == "abc", "clipTail leaves short text")
 
         let herdr = """
         {"spaces":[{"id":"a","name":"local","machine":null,"active":true,"tabs":[{"terminals":[{"terminal":"t1","status":"working","app":"pi","sub_agents":[]}]}]},{"id":"b","name":"remote","machine":"fnos","active":false,"tabs":[{"terminals":[{"terminal":"fnos/t3","status":"idle","app":"pi","sub_agents":[{"status":"working","app":"pi"}]}]}]}]}
