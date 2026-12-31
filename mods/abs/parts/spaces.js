@@ -447,13 +447,29 @@ export default class Spaces extends View {
   //   working 转圈 / blocked 蓝色带 ! / done 蓝色圆点 / idle 只剩图标
   // 所有 agent 的状态拼成一个串，用来判断要不要重画。
   agentStates() {
-    return (agents() || []).map((a) => `${a.address}:${a.status}`).join(",");
+    return (agents() || []).map((a) => `${a.address}:${a.status}:${a.since ?? ""}`).join(",");
+  }
+
+  // 清掉一组 agent 的「刚干完」蓝圈；记下 dismissed，主窗口后台切过工作区（浮动窗点击）
+  // 时 core 仍报 done 也不会再把蓝圈亮回来。又开工或出现新的 done（since 变化）才重新提示。
+  ackAgents(list) {
+    this.fresh = this.fresh || {};
+    this.dismissed = this.dismissed || {};
+    for (const a of list || []) {
+      this.fresh[a.address] = false;
+      if (a.status === "done") this.dismissed[a.address] = true;
+    }
   }
 
   // core 的 done 一亮就被「看过」转成 idle，所以自己记住：干完活的 agent 留一个蓝圈
   // 直到点开看。又开工（working/blocked）就清掉。
   trackAgents() {
     let seen = false;
+    this.fresh = this.fresh || {};
+    this.dismissed = this.dismissed || {};
+    const activeSpace = (spaces() || []).find((s) => s.active)?.id ?? null;
+    const firstTrack = this.wasActiveSpace === undefined;
+    const activeChanged = !firstTrack && activeSpace !== this.wasActiveSpace;
     // 点进 pane、或在里面点一下鼠标（选区变了），都算「看过了」。
     const f = focused();
     const sel = JSON.stringify(f?.selection ?? null);
@@ -462,22 +478,29 @@ export default class Spaces extends View {
     for (const a of agents() || []) {
       const prev = this.wasStatus[a.address];
       const st = a.status;
+      if (st !== "done") delete this.dismissed[a.address];
       // 只在状态真的变了时动 fresh：core 会一直报 done，否则你点掉之后下一秒又亮回来。
       if (st !== prev) {
         if (st === "done" || (prev === "working" && st === "idle")) this.fresh[a.address] = true;
         else if (st === "working" || st === "blocked") this.fresh[a.address] = false;
       }
+      // 工作区被切换（浮动窗点击 space.select 或别处命令）：新进去的工作区整组清蓝圈。
+      if (activeChanged && a.space === activeSpace) {
+        this.ackAgents([a]);
+        seen = true;
+      }
       // 点进这个 pane 就算看过了：刚干完的蓝圈清掉。只在焦点刚进来时清，
       // 否则一直聚焦着的 pane 里干完活，蓝圈会立刻被抹掉。
       if (a.focused && (!this.wasFocused[a.address] || selChanged)) {
-        if (this.fresh[a.address]) seen = true;
-        this.fresh[a.address] = false;
+        if (this.fresh[a.address] || (st === "done" && !this.dismissed[a.address])) seen = true;
+        this.ackAgents([a]);
       }
       // 聚焦变了就重画：切进来要立刻熄灭，切走要立刻亮。
       if (this.wasFocused[a.address] !== a.focused) seen = true;
       this.wasFocused[a.address] = a.focused;
       this.wasStatus[a.address] = st;
     }
+    this.wasActiveSpace = activeSpace;
     return seen;
   }
 
@@ -506,8 +529,10 @@ export default class Spaces extends View {
         const st = a.status;
         // 边框颜色表示状态，和左侧 Agents 列表同一套：done 蓝、blocked 蓝、其余灰。
         // core 的 done 一亮就被「看过」转成 idle，所以用 this.fresh 记住「刚干完还没看」。
+        this.dismissed = this.dismissed || {};
+        const dismissed = Boolean(this.dismissed[a.address]);
         const fresh = Boolean(this.fresh[a.address]);
-        const flagged = st === "done" || fresh;
+        const flagged = !dismissed && (st === "done" || fresh);
         const wide = st === "blocked" || flagged;
         // working 不画橙边框 —— 由外面那道转圈弧表示在跑（原来就是这么分的），
         // 两个橙圈叠在一起会显得很粗。
@@ -519,7 +544,7 @@ export default class Spaces extends View {
           .cursor_pointer()
           .on_click((_e, cx) => {
             cx.stop_propagation();
-            this.fresh[a.address] = false;
+            this.ackAgents([a]);
             run("pane.focus", { pane: a.pane });
             cx.notify();
           })
@@ -579,7 +604,7 @@ export default class Spaces extends View {
         else if (from === i) {
           // 点了这一行就算看过它了：行上所有 agent 的「刚干完」蓝圈一起清掉，
           // 不用非得点中那个小圆圈。
-          for (const a of appsOf(w, am)) this.fresh[a.address] = false;
+          this.ackAgents(appsOf(w, am));
           run("space.select", { id: w.id });
         }
         cx.notify();
@@ -622,6 +647,9 @@ export default class Spaces extends View {
   }
 
   render() {
+    // 渲染时也同步一次 agent 状态：主窗口不在前台时定时器可能不跑，
+    // 浮动窗点击切工作区触发的这次重绘也能立刻把蓝圈清掉。
+    this.trackAgents();
     const t = theme();
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
