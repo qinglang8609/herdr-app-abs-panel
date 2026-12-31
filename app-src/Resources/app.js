@@ -1387,7 +1387,18 @@
     if (!next || typeof next !== 'object') return;
     if (!state || next.spaceId !== state.selectedSpaceId) return;
     // 正式消息到了，留着的最后一份实时内容就可以换下去了。
-    if (liveGhost && (next.messages || []).some((m) => liveMatchesMessage({ ...liveGhost, id: 'live-ghost' }, m))) liveGhost = null;
+    if (liveGhost) {
+      const persisted = (next.messages || []).find((m) => liveMatchesMessage({ ...liveGhost, finished: true }, m));
+      if (persisted) {
+        // 它就是刚才留着的那条：各块的 key 记成「见过」，换上来时不再淡入一遍。
+        (persisted.blocks || []).forEach((block, bi) => {
+          seenEntryKeys.add(`text:${persisted.id}:${bi}`);
+          seenEntryKeys.add(`act:${persisted.id}:${bi}`);
+          if (block && block.type === 'thinking') seenPartKeys.add(`think:${persisted.id}:${bi}`);
+        });
+        liveGhost = null;
+      }
+    }
     if (olderSpaceId !== next.spaceId) {
       olderSpaceId = next.spaceId;
       olderMessages = [];
@@ -2250,16 +2261,20 @@
     // 正在收起时又点开：从当前高度接着往回走，不先跳到 0。
     const closing = body.dataset.animTo === 'close' && body.classList.contains('animating');
     const start = fromHeight != null ? fromHeight : (toOpen ? (closing ? body.offsetHeight : 0) : body.offsetHeight);
-    if (toOpen) body.hidden = false;
+    if (toOpen || fromHeight != null) body.hidden = false;
     body.dataset.animTo = toOpen ? 'open' : 'close';
     body.classList.add('animating');
     body.style.transition = 'none';
     body.style.height = `${start}px`;
     body.style.opacity = toOpen ? (closing ? '1' : '0') : '1';
     void body.offsetHeight;
-    body.style.transition = '';
-    body.style.height = `${toOpen ? body.scrollHeight : 0}px`;
-    body.style.opacity = toOpen ? '1' : '0';
+    // 刚从隐藏变成可见的元素，同一帧里再改高度不会产生过渡，要等下一帧再改。
+    requestAnimationFrame(() => {
+      if (body._animToken !== token) return;
+      body.style.transition = '';
+      body.style.height = `${toOpen ? body.scrollHeight : 0}px`;
+      body.style.opacity = toOpen ? '1' : '0';
+    });
     const finish = (event) => {
       // 过渡事件会从子元素冒泡上来，只认自己的；旧动画留下的回调也不能结束新动画。
       if (event && event.target !== body) return;
@@ -2582,8 +2597,9 @@
     if (!live || !m || m.role !== 'assistant') return false;
     const liveTs = Number(live.ts) || 0;
     if (liveTs && Number(m.ts) && Number(m.ts) < liveTs - 5000) return false;
-    // 已结束的那份实时内容不会再变，这段时间里落盘的助手消息就是它的正式版本。
-    if (live.id === 'live-ghost') return true;
+    // 已结束的那份实时内容不会再变：它的正式版本一定在它开始之后才落盘。
+    // 不能放宽到「开始前几秒」，否则紧接着的上一轮回复会被认成它，这份内容就不显示了。
+    if (live.finished) return Boolean(liveTs) && Number(m.ts) >= liveTs;
     const liveBlocks = live.blocks || [];
     const blocks = m.blocks || [];
     const liveToolIds = new Set(liveBlocks.filter((b) => b && b.type === 'tool' && b.tool && b.tool.id).map((b) => b.tool.id));
@@ -2627,7 +2643,7 @@
     const liveRunning = working && Boolean(liveStream);
     let visibleLive = null;
     if (liveRunning) visibleLive = visibleLiveStream();
-    else if (liveStream || liveGhost) visibleLive = { ...(liveStream || liveGhost), id: 'live-ghost' };
+    else if (liveStream || liveGhost) visibleLive = { ...(liveStream || liveGhost), finished: true };
     const liveUsable = Boolean(visibleLive && currentChat && visibleLive.role === 'assistant');
     if (liveUsable) {
       // 正在进行的消息可能已经写进会话文件：找到同源的助手消息就原地替换，不再重复追加。
@@ -2638,7 +2654,7 @@
       }
       if (matchIndex >= 0) {
         // 已结束的那份是旧的，正式消息更完整：保留正式消息，不拿它覆盖。
-        if (visibleLive.id !== 'live-ghost') messages[matchIndex] = visibleLive;
+        if (!visibleLive.finished) messages[matchIndex] = visibleLive;
       } else {
         const liveTs = Number(visibleLive.ts) || Date.now();
         let insertAt = messages.length;
@@ -2701,7 +2717,8 @@
         if (message.role !== 'assistant') continue;
         const blocks = message.blocks || [];
         const msgKey = message.id || `i${index}`;
-        const isLiveMessage = message.id === 'live-stream';
+        // 标成已结束的实时消息沿用原来的 key，折叠和替换才能接着原来的节点做，不会重新淡入。
+        const isLiveMessage = message.id === 'live-stream' && !message.finished;
         blocks.forEach((block, bi) => {
           if (block.type === 'text' && block.text) {
             group = null;
@@ -2838,10 +2855,12 @@
     if (motion) {
       for (const old of renderedItems) {
         if (old.node.parentNode !== messagesEl) continue;
+        // 高度要在节点被移除之前量，移除后量到的是 0。
         const openBody = old.node.classList.contains('open') ? old.node.querySelector(':scope > .process-body') : null;
+        const openH = openBody ? openBody.offsetHeight : 0;
         // 正在淡入的行位置还在变，量它只会量到一个假位移。
         const entering = old.node.classList.contains('enter') || Boolean(old.node.style.transform);
-        beforeByKey.set(old.key, { top: flip && !entering ? old.node.getBoundingClientRect().top : 0, entering, openBody });
+        beforeByKey.set(old.key, { top: flip && !entering ? old.node.getBoundingClientRect().top : 0, entering, openH });
       }
     }
     for (let i = renderedItems.length - 1; i >= reused; i -= 1) {
@@ -2862,8 +2881,8 @@
       for (const item of nextItems) {
         const before = beforeByKey.get(item.key);
         if (!before) continue;
-        if (before.openBody && !item.node.classList.contains('open')) {
-          animateBodyHeight(item.node.querySelector(':scope > .process-body'), false, before.openBody.offsetHeight);
+        if (before.openH > 0 && !item.node.classList.contains('open')) {
+          animateBodyHeight(item.node.querySelector(':scope > .process-body'), false, before.openH);
         }
         if (!flip || before.entering || item.node.classList.contains('enter') || item.node.style.transform) continue;
         const delta = before.top - item.node.getBoundingClientRect().top;
