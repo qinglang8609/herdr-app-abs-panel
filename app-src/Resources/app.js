@@ -496,6 +496,7 @@
   let starting = false;
   let drafts = {};
   let liveStream = null;
+  let ackedDone = {};
   let liveSeq = 0;
   let chatSeq = 0;
   let pendingLivePayload = null;
@@ -1670,14 +1671,36 @@
     inputWrap.className = 'input-wrap' + (space.status === 'blocked' || space.status === 'error' ? ' status-' + space.status : '');
   }
 
+  function doneSigOf(space) {
+    return (space.agents || []).filter((a) => a && a.status === 'done')
+      .map((a) => `${a.app || ''}:done`).sort().join('|');
+  }
+
+  function ackDoneSpace(space) {
+    const sig = doneSigOf(space);
+    if (!sig) return;
+    ackedDone[space.id] = sig;
+    post({ type: 'ackDone', id: space.id, sig });
+  }
+
   function renderSpaces() {
     if (!state) return;
     const container = document.getElementById('spaces');
-    const key = JSON.stringify([state.spaces, state.machines, state.selectedSpaceId]);
+    const key = JSON.stringify([state.spaces, state.machines, state.selectedSpaceId, ackedDone]);
     if (key === renderedSpacesKey) return;
     renderedSpacesKey = key;
     const previousScroll = container.scrollTop;
     container.textContent = '';
+
+    // 已完成状态被点开过后清掉；之后状态离开 done 或出现新的 done，再重新提示。
+    for (const space of state.spaces) {
+      if (!(space.id in ackedDone)) continue;
+      const sig = doneSigOf(space);
+      if (!sig || sig !== ackedDone[space.id]) {
+        delete ackedDone[space.id];
+        post({ type: 'unackDone', id: space.id });
+      }
+    }
 
     const groups = [];
     const byMachine = new Map();
@@ -1717,8 +1740,9 @@
           const dots = el('span', 'agent-dots');
           for (const agent of space.agents) {
             const status = agent.status || 'idle';
-            // 与主系统一致：当前选中的工作区不再显示「已完成」蓝色描边，回到默认样式。
-            const shown = space.id === state.selectedSpaceId && status === 'done' ? 'idle' : status;
+            // 与主系统一致：点开过的工作区，其「已完成」蓝色描边回到默认样式，切到别的工作区也不恢复。
+            const acked = ackedDone[space.id] && ackedDone[space.id] === doneSigOf(space);
+            const shown = status === 'done' && (space.id === state.selectedSpaceId || acked) ? 'idle' : status;
             const wrap = el('span', 'agent ' + shown);
             wrap.title = `${agent.app || 'agent'} · ${statusLabel(status)}`;
             wrap.append(el('span', 'agent-spin'), el('span', 'agent-core', glyphFor(agent.app)));
@@ -1727,6 +1751,9 @@
           row.appendChild(dots);
         }
         row.addEventListener('click', () => {
+          ackDoneSpace(space);
+          renderedSpacesKey = '';
+          renderSpaces();
           closePopover();
           if (space.id !== state.selectedSpaceId) post({ type: 'selectSpace', id: space.id });
           if (inputEl && !inputEl.disabled) inputEl.focus();
@@ -2827,6 +2854,11 @@
       post({ type: 'setPinned', pinned: next });
     });
   }
+  window.onAckedDone = (obj) => {
+    ackedDone = (obj && typeof obj === 'object') ? obj : {};
+    renderedSpacesKey = '';
+    renderSpaces();
+  };
   window.onPinned = (pinned) => {
     if (!pinBtn) return;
     const on = Boolean(pinned);

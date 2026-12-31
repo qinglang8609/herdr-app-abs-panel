@@ -41,6 +41,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private var parentTimer: Timer?
     private var closing = false
     private var pinned = false
+    private var ackedDone: [String: String] = [:]
     private var petRelaunched = false
     private var quittingWithHerdr = false
 
@@ -222,6 +223,9 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         panel = DialogPanel(contentRect: target, styleMask: [.borderless, .resizable, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         pinned = defaults?.bool(forKey: "dialogPinned") ?? UserDefaults.standard.bool(forKey: "dialogPinned")
+        if let saved = defaults?.dictionary(forKey: "dialogAckedDone") as? [String: String] {
+            ackedDone = saved
+        }
         panel.level = pinned ? .floating : .normal
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -536,7 +540,16 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             pushState()
             if let dto = lastChat, dto.spaceId == selectedSpaceId { pushChat(dto, force: true) }
             evaluate("if (window.onPinned) window.onPinned(\(pinned ? "true" : "false"));")
+            evaluate("if (window.onAckedDone) window.onAckedDone(\(Logic.encodeJSON(ackedDone)));")
             evaluate("if (window.onDialogShown) window.onDialogShown();")
+        case "ackDone":
+            guard let id = body["id"] as? String, let sig = body["sig"] as? String else { return }
+            ackedDone[id] = sig
+            defaults?.set(ackedDone, forKey: "dialogAckedDone")
+        case "unackDone":
+            guard let id = body["id"] as? String else { return }
+            ackedDone.removeValue(forKey: id)
+            defaults?.set(ackedDone, forKey: "dialogAckedDone")
         case "setPinned":
             let on = (body["pinned"] as? Bool) ?? false
             pinned = on
