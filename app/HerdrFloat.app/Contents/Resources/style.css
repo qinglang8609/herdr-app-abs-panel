@@ -1879,6 +1879,31 @@ body.start-mode .composer {
 }
 
 .spaces,
+.meta-search {
+  padding: 4px 4px 2px;
+}
+
+.meta-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-row);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-small);
+  outline: none;
+}
+
+.meta-search-input:focus {
+  border-color: var(--accent);
+}
+
+.meta-search-input::placeholder {
+  color: var(--dim);
+}
+
 .meta-options {
   flex: 1;
   min-height: 0;

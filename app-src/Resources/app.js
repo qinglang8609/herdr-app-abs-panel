@@ -473,6 +473,8 @@
   let sendSeq = 0;
   let popoverOpen = false;
   let metaOpen = null;
+  let metaSearch = '';
+  let lastMetaOptionsKey = '';
   let todoOpen = false;
   const groupToggles = new Map();
   const itemToggles = new Map();
@@ -559,6 +561,8 @@
   function closeMetaPopover() {
     if (!metaOpen) return;
     metaOpen = null;
+    metaSearch = '';
+    lastMetaOptionsKey = '';
     metaPopover.hidden = true;
     metaPopover.classList.remove('start');
     modelBtn.setAttribute('aria-expanded', 'false');
@@ -608,17 +612,25 @@
     const sel = startMode
       ? (startSel || { model: c.model || '', provider: c.modelProvider || '', thinking: c.thinking || '' })
       : { model: c.model || '', provider: c.modelProvider || '', thinking: c.thinking || '' };
+    const models = c.models || [];
+    const optionKey = JSON.stringify([
+      metaOpen, startMode, sel.model, sel.provider, sel.thinking,
+      models.map((m) => `${m.provider}/${m.id}`).join(','),
+    ]);
+    if (optionKey === lastMetaOptionsKey) return;
+    lastMetaOptionsKey = optionKey;
     metaOptionsEl.textContent = '';
     if (metaOpen === 'model') {
-      const models = c.models || [];
       if (!models.length) {
         metaOptionsEl.appendChild(el('div', 'meta-empty', '读不到模型列表'));
         return;
       }
-      for (const m of models) {
+      const makeRow = (m) => {
         const current = m.id === sel.model && (!sel.provider || m.provider === sel.provider);
         const row = el('button', 'meta-option' + (current ? ' selected' : ''));
         row.type = 'button';
+        row.dataset.provider = m.provider || '';
+        row.dataset.model = m.id || '';
         row.appendChild(el('span', 'meta-option-name', m.name || m.id));
         if (current) row.appendChild(el('span', 'meta-option-mark', '✓'));
         row.addEventListener('click', () => {
@@ -635,11 +647,53 @@
             post({ type: 'setModel', terminal: space.terminal, provider: m.provider, id: m.id });
           }
         });
-        metaOptionsEl.appendChild(row);
+        return row;
+      };
+      const listEl = el('div', 'meta-list');
+      const renderRows = () => {
+        listEl.textContent = '';
+        const q = String(metaSearch || '').trim().toLowerCase();
+        const shown = q
+          ? models.filter((m) => `${m.name || ''} ${m.id || ''} ${m.provider || ''}`.toLowerCase().includes(q))
+          : models;
+        if (!shown.length) {
+          listEl.appendChild(el('div', 'meta-empty', '没有匹配的模型'));
+          return;
+        }
+        for (const m of shown) listEl.appendChild(makeRow(m));
+      };
+      if (models.length > 5) {
+        const searchWrap = el('div', 'meta-search');
+        const searchInput = el('input', 'meta-search-input');
+        searchInput.type = 'text';
+        searchInput.placeholder = '搜索模型…';
+        searchInput.spellcheck = false;
+        searchInput.value = metaSearch;
+        searchInput.addEventListener('input', () => {
+          metaSearch = searchInput.value;
+          renderRows();
+        });
+        searchInput.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            const first = listEl.querySelector('.meta-option');
+            if (first) first.click();
+          }
+        });
+        searchWrap.appendChild(searchInput);
+        metaOptionsEl.appendChild(searchWrap);
+      }
+      renderRows();
+      metaOptionsEl.appendChild(listEl);
+      metaOptionsEl.scrollTop = 0;
+      if (models.length > 5) {
+        requestAnimationFrame(() => {
+          const input = metaOptionsEl.querySelector('.meta-search-input');
+          if (input && !metaPopover.hidden) input.focus();
+        });
       }
       return;
     }
-    const models = c.models || [];
     const matched = models.find((m) => m.id === sel.model && (!sel.provider || m.provider === sel.provider))
       || models.find((m) => m.id === sel.model);
     const levels = matched && matched.levels && matched.levels.length ? matched.levels : THINKING_LEVELS;
@@ -738,6 +792,8 @@
     closePopover();
     closeTodoPopover();
     metaOpen = kind;
+    metaSearch = '';
+    lastMetaOptionsKey = '';
     metaAnchor = trigger || (kind === 'model' ? modelBtn : thinkingBtn);
     metaPopover.hidden = false;
     positionPopoverAbove(metaPopover, metaAnchor, 200);
