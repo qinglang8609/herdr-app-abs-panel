@@ -397,15 +397,18 @@ body.expanded.closing .card {
 .start-workspace-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 24px;
-  padding: 0 4px;
+  padding: 0 7px;
   border: 0;
+  border-radius: var(--radius-btn);
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: var(--text-small);
+  line-height: 1.4;
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .start-workspace-btn:hover,
@@ -1653,7 +1656,7 @@ body.start-mode .composer {
 .workspace-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 24px;
   max-width: 100%;
   padding: 0 7px;
@@ -1661,7 +1664,9 @@ body.start-mode .composer {
   border-radius: var(--radius-btn);
   background: transparent;
   color: var(--muted);
+  font: inherit;
   font-size: var(--text-small);
+  line-height: 1.4;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
