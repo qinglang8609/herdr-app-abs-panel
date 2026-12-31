@@ -98,6 +98,70 @@
     }
   }
 
+  // 流式 Markdown 分块缓存（参考 PI-Desktop）：已完成块复用节点，只重解析增长的尾块。
+  const markdownBlockCache = new Map();
+
+  function splitMarkdownBlocks(text) {
+    const source = String(text || '').replace(/\r\n?/g, '\n');
+    if (!source) return { complete: [], tail: '' };
+    const lines = source.split('\n');
+    const complete = [];
+    let current = [];
+    let fence = false;
+    const push = () => {
+      if (current.length) {
+        complete.push(current.join('\n'));
+        current = [];
+      }
+    };
+    for (const line of lines) {
+      if (/^\s*```/.test(line)) {
+        fence = !fence;
+        current.push(line);
+        continue;
+      }
+      if (!fence && !line.trim()) {
+        push();
+        continue;
+      }
+      current.push(line);
+    }
+    const tail = current.length ? current.join('\n') : '';
+    if (tail) return { complete, tail };
+    return { complete, tail: '' };
+  }
+
+  function appendStreamingMarkdown(container, text, cacheKey) {
+    if (!cacheKey) {
+      appendMarkdown(container, text);
+      return;
+    }
+    const { complete, tail } = splitMarkdownBlocks(text);
+    let entry = markdownBlockCache.get(cacheKey);
+    if (!entry || !String(text).startsWith(entry.source || '')) {
+      entry = { source: '', complete: [] };
+    }
+    entry.source = String(text);
+    const nextComplete = [];
+    for (let i = 0; i < complete.length; i++) {
+      const src = complete[i];
+      const prev = entry.complete[i];
+      if (prev && prev.src === src) {
+        nextComplete.push(prev);
+        continue;
+      }
+      const temp = document.createElement('div');
+      appendMarkdown(temp, src);
+      nextComplete.push({ src, nodes: Array.from(temp.childNodes) });
+    }
+    entry.complete = nextComplete;
+    markdownBlockCache.set(cacheKey, entry);
+    for (const block of nextComplete) {
+      for (const node of block.nodes) container.appendChild(node);
+    }
+    if (tail) appendMarkdown(container, tail);
+  }
+
   function splitTableRow(line) {
     let text = line.trim();
     if (text.startsWith('|')) text = text.slice(1);
@@ -1001,6 +1065,11 @@
     liveSmooth.raf = 0;
     liveSmooth.last = 0;
     liveSmooth.frac = 0;
+    if (typeof markdownBlockCache !== 'undefined') {
+      for (const key of [...markdownBlockCache.keys()]) {
+        if (String(key).startsWith('md:text:live-stream:')) markdownBlockCache.delete(key);
+      }
+    }
   }
 
   function liveSmoothTick(now) {
@@ -1282,6 +1351,23 @@
     }
     minimapCount = count;
     minimapEl.style.setProperty('--minimap-count', String(count));
+  }
+
+  let minimapUpdateAt = 0;
+  let minimapTimer = 0;
+  function scheduleMinimapUpdate() {
+    const now = performance.now();
+    const wait = 120 - (now - minimapUpdateAt);
+    if (wait <= 0) {
+      minimapUpdateAt = now;
+      requestAnimationFrame(updateMinimap);
+    } else if (!minimapTimer) {
+      minimapTimer = setTimeout(() => {
+        minimapTimer = 0;
+        minimapUpdateAt = performance.now();
+        requestAnimationFrame(updateMinimap);
+      }, wait);
+    }
   }
 
   // 左侧滚动标签：每个用户消息一条短横，整列居中连续排列，当前所在位置高亮，点一下跳过去。
@@ -1723,9 +1809,13 @@
       head.appendChild(el('span', 'tool-row-desc' + (open ? ' is-unpainted' : ''), excerpt));
     }
     const body = el('div', 'think-body bubble');
+    const cacheKey = 'md:' + item.key;
+    if (!active) markdownBlockCache.delete(cacheKey);
     return toggleableItem(item.key, head, body, top, () => {
-      if (item.text) appendMarkdown(body, item.text);
-      else body.appendChild(el('div', 'item-empty', '没有思考内容'));
+      if (item.text) {
+        if (active) appendStreamingMarkdown(body, item.text, cacheKey);
+        else appendMarkdown(body, item.text);
+      } else body.appendChild(el('div', 'item-empty', '没有思考内容'));
     }, active);
   }
 
@@ -1750,8 +1840,11 @@
       }
       const outSection = el('div', 'detail-section');
       outSection.appendChild(el('div', 'detail-title', state === 'error' ? '输出（出错）' : '输出'));
-      if (call.output) outSection.appendChild(el('pre', 'detail-pre' + (state === 'error' ? ' error' : ''), call.output));
-      else outSection.appendChild(el('div', 'item-empty', running ? '运行中…' : '没有输出'));
+      if (call.output) {
+        const pre = el('pre', 'detail-pre' + (state === 'error' ? ' error' : ''), call.output);
+        if (running) pre.dataset.follow = '1';
+        outSection.appendChild(pre);
+      } else outSection.appendChild(el('div', 'item-empty', running ? '运行中…' : '没有输出'));
       body.appendChild(outSection);
     });
   }
@@ -1816,10 +1909,15 @@
     return node;
   }
 
-  function proseRowEl(text, live) {
+  function proseRowEl(text, live, key) {
     const row = el('div', 'msg assistant');
     const bubble = el('div', 'bubble');
-    appendMarkdown(bubble, text);
+    const cacheKey = key ? 'md:' + key : '';
+    if (live && cacheKey) appendStreamingMarkdown(bubble, text, cacheKey);
+    else {
+      if (cacheKey) markdownBlockCache.delete(cacheKey);
+      appendMarkdown(bubble, text);
+    }
     if (live && text) {
       const last = bubble.lastElementChild;
       const host = last && /^(P|LI|H[1-6]|BLOCKQUOTE|TD|TH)$/.test(last.tagName) ? last : bubble;
@@ -1852,6 +1950,11 @@
     const durationText = running
       ? formatDuration(Date.now() - startTs, true)
       : formatDuration((entry.endTs || 0) - (entry.startTs || 0), false);
+    if (!running) {
+      for (const part of parts) {
+        if (part.type === 'thinking') markdownBlockCache.delete('md:' + part.key);
+      }
+    }
     const label = running
       ? (thinkingNow ? '思考中…' : '处理中…')
       : (onlyThinking
@@ -2067,7 +2170,7 @@
           items.push({
             key: entry.key,
             sig: entry.text,
-            build: () => markEnter(proseRowEl(entry.text, Boolean(entry.live)), entry.key, false),
+            build: () => markEnter(proseRowEl(entry.text, Boolean(entry.live), entry.key), entry.key, false),
           });
           continue;
         }
@@ -2158,7 +2261,14 @@
     suppressNewMsgOnce = false;
     pendingScroll = false;
     renderMeta();
-    requestAnimationFrame(updateMinimap);
+    scheduleMinimapUpdate();
+    if (working && messagesEl.querySelector('.detail-pre[data-follow]')) {
+      requestAnimationFrame(() => {
+        messagesEl.querySelectorAll('.detail-pre[data-follow]').forEach((pre) => {
+          pre.scrollTop = pre.scrollHeight;
+        });
+      });
+    }
   }
 
   function userTextCount(messages, text) {
