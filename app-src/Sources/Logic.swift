@@ -273,7 +273,7 @@ enum Logic {
         return "--" + trimmed.replacingOccurrences(of: "/", with: "-") + "--"
     }
 
-    static func parsePiMessages(_ data: Data, limit: Int = 5) -> [ChatMessageDTO] {
+    static func parsePiMessages(_ data: Data, limit: Int = 10) -> [ChatMessageDTO] {
         parsePiSession(data, limit: limit).messages
     }
 
@@ -545,7 +545,7 @@ enum Logic {
         return out
     }
 
-    static func parsePiSession(_ data: Data, limit: Int = 5, before: String? = nil) -> PiSessionDTO {
+    static func parsePiSession(_ data: Data, limit: Int = 10, before: String? = nil) -> PiSessionDTO {
         buildSession(entries: parsePiEntries(data), limit: limit, before: before)
     }
 
@@ -566,7 +566,7 @@ enum Logic {
         return start
     }
 
-    static func buildSession(entries: [PiEntryLite], limit: Int = 5, before: String? = nil) -> PiSessionDTO {
+    static func buildSession(entries: [PiEntryLite], limit: Int = 10, before: String? = nil) -> PiSessionDTO {
         // 与 TUI 一致：从最后一条沿 parentId 走回根，只取当前活动分支（/tree 留下的旧分支不显示）。
         var byId: [String: Int] = [:]
         for (index, entry) in entries.enumerated() where !entry.id.isEmpty { byId[entry.id] = index }

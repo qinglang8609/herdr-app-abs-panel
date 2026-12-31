@@ -1,6 +1,6 @@
 const fs = require("fs");
 const file = process.argv[1];
-const limit = parseInt(process.argv[2] || "5", 10) || 5;
+const limit = parseInt(process.argv[2] || "10", 10) || 10;
 const before = process.argv[3] || "";
 const lines = fs.readFileSync(file, "utf8").split("\n");
 

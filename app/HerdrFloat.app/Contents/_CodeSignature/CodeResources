@@ -10,7 +10,7 @@
 		</data>
 		<key>Resources/parse_session.js</key>
 		<data>
-		T64fvD7jCyJLDOzORxH0AnwEdKs=
+		xTQFRGAnF2f6V49Qxyd9coQ9sLQ=
 		</data>
 		<key>Resources/pet/blink.png</key>
 		<data>
@@ -303,10 +303,10 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			ovEBJQ0Qpe6+L6vA9ewU2hCpuEQ=
+			e4+zz5Cdxx5v62SF9hruA6lL0e4=
 			</data>
 			<key>requirement</key>
-			<string>cdhash H"a2f101250d10a5eebe2fabc0f5ec14da10a9b844"</string>
+			<string>cdhash H"7b8fb3cf909dc71e6feb6485f61aee03a94bd1ee"</string>
 		</dict>
 		<key>Resources/app.js</key>
 		<dict>
@@ -319,7 +319,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			Jt2AkMYATc93diDONf6MSCqcldk4ml78pr8c12zDdBY=
+			Sl8gYKF+lX9opY3h/ge8Cq8hG1pFz8HuBHXu7GNc/F0=
 			</data>
 		</dict>
 		<key>Resources/pet/blink.png</key>

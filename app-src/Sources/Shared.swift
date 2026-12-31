@@ -625,7 +625,7 @@ final class Backend {
             return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
                            error: "读远程会话失败：缺少 parse_session.js")
         }
-        var nodeArg = " 5"
+        var nodeArg = " 10"
         if let before = before, !before.isEmpty { nodeArg += " " + shellQuote(before) }
         let prev = remoteSigCache[cacheId]
         let prevKey = prev.map { $0.sig + "|" + $0.path } ?? ""
