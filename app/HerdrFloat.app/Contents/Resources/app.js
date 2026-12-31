@@ -1792,7 +1792,7 @@
         row.type = 'button';
         row.title = space.machine ? `${space.name} · ${space.machine}` : `${space.name} · 本机`;
         const wsIcon = el('span', 'space-tint-icon');
-        wsIcon.innerHTML = folderIconSvg(spaceTint(space));
+        wsIcon.innerHTML = space.iconSvg || folderIconSvg(spaceTint(space));
         row.appendChild(wsIcon);
         row.appendChild(el('span', 'space-name', space.name || '未命名'));
         if (space.agents && space.agents.length) {

@@ -106,6 +106,32 @@ final class Backend {
     private var hcLsCache: (at: Date, parsed: (cwds: [String: String], machines: [String: String], workingCount: Int))?
     private var cwdCache: [String: (at: Date, cwd: String)] = [:]
     private var parserScriptCache: String?
+    private var spaceIconsCache: (at: Date, icons: [String: String])?
+
+    // 与主界面同一套工作区图标：读 ~/.config/herdr-app/shared.json 的 space.icons，
+    // material 图标来自 mods/files-mine/icons，其余来自 mods/abs/icons。
+    private func loadSpaceIcons() -> [String: String] {
+        if let cached = spaceIconsCache, Date().timeIntervalSince(cached.at) < 5 { return cached.icons }
+        var icons: [String: String] = [:]
+        let appHome = home.appendingPathComponent(".config/herdr-app")
+        if let data = try? Data(contentsOf: appHome.appendingPathComponent("shared.json")),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let map = root["space.icons"] as? [String: String] {
+            for (id, value) in map {
+                let url: URL
+                if value.hasPrefix("material/") {
+                    url = appHome.appendingPathComponent("mods/files-mine/icons/" + String(value.dropFirst("material/".count)))
+                } else {
+                    url = appHome.appendingPathComponent("mods/abs/icons/" + value + ".svg")
+                }
+                if let svg = try? String(contentsOf: url, encoding: .utf8), !svg.isEmpty {
+                    icons[id] = svg
+                }
+            }
+        }
+        spaceIconsCache = (Date(), icons)
+        return icons
+    }
 
     private func capCache<T>(_ cache: inout [String: T], max: Int) {
         guard cache.count > max else { return }
@@ -143,7 +169,12 @@ final class Backend {
         if herdrResult.code == 0 {
             do {
                 let parsed = try Logic.parseHerdrLs(herdrResult.out)
-                spaces = parsed.spaces
+                let icons = loadSpaceIcons()
+                spaces = parsed.spaces.map { sp in
+                    SpaceDTO(id: sp.id, name: sp.name, machine: sp.machine, folder: sp.folder, active: sp.active,
+                             agents: sp.agents, terminal: sp.terminal, status: sp.status,
+                             iconSvg: icons[sp.id])
+                }
                 workingCount = parsed.workingCount
             } catch let err {
                 error = "读不到 Herdr 状态：\(err.localizedDescription)"

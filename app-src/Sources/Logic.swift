@@ -15,6 +15,7 @@ struct SpaceDTO: Codable, Equatable {
     let agents: [AgentDTO]
     let terminal: String?
     let status: String?
+    let iconSvg: String?
 }
 
 struct StateDTO: Codable {
@@ -233,7 +234,8 @@ enum Logic {
             }
             let preferred = agents.first(where: { $0.status == "working" }) ?? agents.first
             spaces.append(SpaceDTO(id: id, name: name, machine: machine, folder: folder, active: active,
-                                   agents: agents, terminal: preferred?.terminal, status: preferred?.status))
+                                   agents: agents, terminal: preferred?.terminal, status: preferred?.status,
+                                   iconSvg: nil))
         }
         return (spaces, workingCount)
     }

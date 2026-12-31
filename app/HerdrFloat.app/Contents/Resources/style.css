@@ -2142,6 +2142,12 @@ body.start-mode .composer {
   height: 15px;
 }
 
+.space-tint-icon svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
 .space-row .space-name {
   flex: 0 1 auto;
   max-width: 110px;
