@@ -459,6 +459,7 @@
   let lastChatRenderKey = '';
   let pendingScroll = false;
   let scrollOnChatLoad = false;
+  let followBottom = true;
   let pendingBySpace = new Map();
   const qDrafts = new Map();
   let answerSeq = 0;
@@ -1289,6 +1290,7 @@
       lastChatRenderKey = '';
       pendingScroll = true;
       scrollOnChatLoad = true;
+      followBottom = true;
     }
     document.getElementById('conn-error').textContent = state.error || '';
     renderSpaces();
@@ -1825,6 +1827,72 @@
     return node;
   }
 
+  function toolArgs(call) {
+    if (!call || !call.detail) return null;
+    const text = String(call.detail).trim();
+    if (!text.startsWith('{')) return null;
+    try {
+      const obj = JSON.parse(text);
+      return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function diffInfoFor(call) {
+    const args = toolArgs(call);
+    if (!args) return null;
+    const name = String(call && call.name || '').toLowerCase();
+    if (name.includes('edit')) {
+      const edits = [];
+      if (Array.isArray(args.edits)) {
+        for (const item of args.edits) {
+          if (item && typeof item === 'object') {
+            edits.push({ oldText: String(item.oldText ?? ''), newText: String(item.newText ?? '') });
+          }
+        }
+      } else if (typeof args.oldText === 'string' || typeof args.newText === 'string') {
+        edits.push({ oldText: String(args.oldText ?? ''), newText: String(args.newText ?? '') });
+      }
+      if (!edits.length) return null;
+      return { kind: 'edit', path: typeof args.path === 'string' ? args.path : '', edits };
+    }
+    if (name.includes('write')) {
+      if (typeof args.content !== 'string') return null;
+      return { kind: 'write', path: typeof args.path === 'string' ? args.path : '', content: args.content };
+    }
+    return null;
+  }
+
+  function diffBlockEl(info) {
+    const wrap = el('div', 'diff-block');
+    if (info.path) wrap.appendChild(el('div', 'diff-path', info.path));
+    const pre = el('pre', 'diff-pre');
+    let lines = 0;
+    const addLine = (sign, cls, text) => {
+      if (lines >= 80) return;
+      lines += 1;
+      const row = el('div', 'diff-line ' + cls);
+      row.appendChild(el('span', 'diff-sign', sign));
+      row.appendChild(el('span', 'diff-text', text));
+      pre.appendChild(row);
+    };
+    if (info.kind === 'edit') {
+      for (const edit of info.edits) {
+        const oldLines = edit.oldText ? edit.oldText.split('\n') : [];
+        const newLines = edit.newText ? edit.newText.split('\n') : [];
+        for (const line of oldLines) addLine('-', 'del', line);
+        for (const line of newLines) addLine('+', 'add', line);
+      }
+    } else {
+      const contentLines = info.content ? info.content.split('\n') : [];
+      for (const line of contentLines) addLine('+', 'add', line);
+    }
+    if (lines >= 80) pre.appendChild(el('div', 'diff-more', '… 改动较长，已截断显示前 80 行'));
+    wrap.appendChild(pre);
+    return wrap;
+  }
+
   function toolKind(name) {
     const n = (name || '').toLowerCase();
     const has = (words) => words.some((word) => n.includes(word));
@@ -1925,7 +1993,9 @@
       if (call.detail) {
         const section = el('div', 'detail-section');
         section.appendChild(el('div', 'detail-title', '输入'));
-        section.appendChild(el('pre', 'detail-pre', call.detail));
+        const diff = diffInfoFor(call);
+        if (diff) section.appendChild(diffBlockEl(diff));
+        else section.appendChild(el('pre', 'detail-pre', call.detail));
         body.appendChild(section);
       }
       const outSection = el('div', 'detail-section');
@@ -2152,8 +2222,7 @@
     lastChatRenderKey = key;
 
     const previousScrollTop = messagesEl.scrollTop;
-    const nearBottom = messagesEl.children.length === 0
-      || (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80);
+    const nearBottom = messagesEl.children.length === 0 || followBottom;
     const liveMessages = space && space.terminal && currentChat ? currentChat.messages : [];
     const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages.slice();
     const working = Boolean(space && space.status === 'working');
@@ -2343,6 +2412,7 @@
 
     if (nearBottom || pendingScroll) {
       messagesEl.scrollTop = messagesEl.scrollHeight;
+      followBottom = true;
       if (newMsgBtn) newMsgBtn.hidden = true;
     } else {
       messagesEl.scrollTop = previousScrollTop;
@@ -2424,6 +2494,7 @@
     autoGrow();
     saveCurrentDraft();
     pendingScroll = true;
+    followBottom = true;
     renderChat();
     updateComposer();
     post({ type: 'send', id, terminal: space.terminal, text });
@@ -2592,11 +2663,15 @@
   messagesEl.addEventListener('wheel', (event) => {
     if (event.ctrlKey || event.deltaMode !== 1) return;
     event.preventDefault();
+    if (event.deltaY < 0) followBottom = false;
     const maxTop = Math.max(0, messagesEl.scrollHeight - messagesEl.clientHeight);
     const base = smoothTarget === null ? messagesEl.scrollTop : smoothTarget;
     smoothTarget = Math.max(0, Math.min(maxTop, base + event.deltaY * 48));
     if (!smoothFrame) smoothFrame = requestAnimationFrame(stepSmoothScroll);
   }, { passive: false });
+  messagesEl.addEventListener('wheel', (event) => {
+    if (event.deltaMode === 1 && event.deltaY < 0) followBottom = false;
+  }, { passive: true });
 
   messagesEl.addEventListener('pointerdown', () => { pointerDown = true; smoothTarget = null; });
   let minimapFrame = 0;
@@ -2604,6 +2679,7 @@
     if (minimapFrame) return;
     minimapFrame = requestAnimationFrame(() => {
       minimapFrame = 0;
+      followBottom = messagesEl.scrollTop + messagesEl.clientHeight >= messagesEl.scrollHeight - 80;
       updateMinimapActive();
       // 回到最底：收起“有新消息”提示。
       if (newMsgBtn && messagesEl.scrollTop + messagesEl.clientHeight >= messagesEl.scrollHeight - 30) {
@@ -2625,6 +2701,7 @@
   if (newMsgBtn) {
     newMsgBtn.addEventListener('click', () => {
       newMsgBtn.hidden = true;
+      followBottom = true;
       messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: 'smooth' });
     });
   }
