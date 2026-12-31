@@ -1426,6 +1426,14 @@
     return stats.total ? `${stats.done}/${stats.total}` : '';
   }
 
+  function todoHasOpenDescendant(item) {
+    for (const kid of item.children || []) {
+      if (!kid) continue;
+      if (kid.state !== 'done' || todoHasOpenDescendant(kid)) return true;
+    }
+    return false;
+  }
+
   function todoRowEl(item, child) {
     const state = item.state || 'doing';
     const wrap = el('div', (child ? 'todo-child' : 'todo-row') + (state === 'done' ? ' todo-done' : ''));
@@ -1442,7 +1450,7 @@
     wrap.appendChild(line);
     if (item.note) wrap.appendChild(el('div', 'todo-note', item.note));
     for (const kid of item.children || []) {
-      if (kid) wrap.appendChild(todoRowEl(kid, true));
+      if (kid && (kid.state !== 'done' || todoHasOpenDescendant(kid))) wrap.appendChild(todoRowEl(kid, true));
     }
     return wrap;
   }
@@ -1469,17 +1477,12 @@
       todoListEl.appendChild(el('div', 'meta-empty', '这个工作区没有 .brain/todo.md'));
       return;
     }
-    const open = items.filter((item) => item.state !== 'done');
-    const done = items.filter((item) => item.state === 'done');
+    const open = items.filter((item) => item.state !== 'done' || todoHasOpenDescendant(item));
     if (open.length) {
       todoListEl.appendChild(el('div', 'todo-section-head', `进行中 ${open.length}`));
       for (const item of open) todoListEl.appendChild(todoRowEl(item, false));
     } else {
       todoListEl.appendChild(el('div', 'todo-empty-open', '没有未完成的待办'));
-    }
-    if (done.length) {
-      todoListEl.appendChild(el('div', 'todo-section-head done', `已完成 ${done.length}`));
-      for (const item of done) todoListEl.appendChild(todoRowEl(item, false));
     }
   }
 
