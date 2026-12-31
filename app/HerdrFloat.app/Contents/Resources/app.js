@@ -539,7 +539,11 @@
 
   function messageSelectionActive() {
     const sel = window.getSelection();
-    return Boolean(sel && !sel.isCollapsed && messagesEl && sel.anchorNode && messagesEl.contains(sel.anchorNode));
+    if (!sel || sel.isCollapsed || !messagesEl) return false;
+    // 只有真正选中了消息里的文字才算；选中输入框/按钮/弹出层里的文字不阻塞消息重绘。
+    const anchor = sel.anchorNode;
+    const focus = sel.focusNode;
+    return Boolean(anchor && focus && messagesEl.contains(anchor) && messagesEl.contains(focus));
   }
 
   const selectedSpace = () => {
@@ -2870,6 +2874,7 @@
   messagesEl.addEventListener('wheel', (event) => {
     if (event.ctrlKey || event.deltaMode !== 1) return;
     event.preventDefault();
+    pointerDown = false;
     if (event.deltaY < 0) { followBottom = false; pendingScrollTop = null; }
     const maxTop = Math.max(0, messagesEl.scrollHeight - messagesEl.clientHeight);
     const base = smoothTarget === null ? messagesEl.scrollTop : smoothTarget;
@@ -2881,6 +2886,13 @@
   }, { passive: true });
 
   messagesEl.addEventListener('pointerdown', () => { pointerDown = true; smoothTarget = null; });
+  // 在消息区外按下（如底栏模型按钮）时清掉拖选标志，避免遗留 pointerDown 卡住重绘/交互。
+  document.addEventListener('pointerdown', (event) => {
+    if (!messagesEl.contains(event.target)) {
+      pointerDown = false;
+      smoothTarget = null;
+    }
+  }, true);
   let minimapFrame = 0;
   const scheduleMinimapActive = () => {
     if (minimapFrame) return;
@@ -2914,7 +2926,6 @@
     });
   }
   const releasePointer = () => {
-    if (!pointerDown) return;
     pointerDown = false;
     if (!pendingChatRender) return;
     // 放到下一拍，先让点击（如过程组展开）落完再重建。
