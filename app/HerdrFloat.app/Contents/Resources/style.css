@@ -159,11 +159,18 @@ body.expanded.closing .card {
   border-radius: var(--radius-row);
   background: transparent;
   color: var(--muted);
-  font-size: 16px;
-  line-height: 1;
   cursor: pointer;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.close-btn svg,
+.pin-btn svg,
+.head-btn svg {
+  display: block;
+  flex: none;
 }
 
 .close-btn:hover {
@@ -210,7 +217,7 @@ body.expanded.closing .card {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 0;
   border: 0;
   border-radius: var(--radius-row);
   background: transparent;
@@ -233,8 +240,8 @@ body.expanded.closing .card {
 
 .todo-count {
   position: absolute;
-  top: 1px;
-  right: 1px;
+  top: 0;
+  right: 0;
   min-width: 10px;
   height: 10px;
   padding: 0 2px;
@@ -369,16 +376,33 @@ body.expanded.closing .card {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
-  padding: 24px 32px;
+  gap: 20px;
+  padding: 20px 32px 104px;
 }
 
 .start-title {
   max-width: 100%;
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--bright);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
   text-align: center;
+}
+
+.start-title-kicker {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+
+.start-title-name {
+  max-width: 100%;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--bright);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -386,14 +410,14 @@ body.expanded.closing .card {
 
 .start-card {
   width: 100%;
-  max-width: 520px;
+  max-width: 540px;
   display: flex;
   flex-direction: column;
-  padding: 4px 6px 6px;
+  padding: 6px 8px 8px;
   border-radius: 16px;
   border: 1px solid var(--line);
   background: var(--panel);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
   transition: border-color 0.15s ease;
 }
 
