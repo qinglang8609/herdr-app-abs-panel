@@ -45,6 +45,9 @@ if [ -f "$HOME_DIR/layouts/abs.json" ]; then
 fi
 cp -f "$SRC/layouts/abs.json" "$HOME_DIR/layouts/abs.json"
 
+# 清理旧版安装遗留的 abs-stats 布局（旧 install.sh 按 abs.json 生成过一份重复布局，现已统一到 abs）。
+rm -f "$HOME_DIR/layouts/abs-stats.json" "$HOME_DIR/layouts/.state/abs-stats.json"
+
 # agent2api 的面板凭据：没配置文件才生成模板，已有的不动。
 if [ ! -f "$HOME_DIR/agent2api.json" ]; then
   cp "$SRC/agent2api.example.json" "$HOME_DIR/agent2api.json"
