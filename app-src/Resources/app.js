@@ -489,6 +489,8 @@
   let starting = false;
   let drafts = {};
   let liveStream = null;
+  let liveGhost = null; // 实时流刚结束时的最后内容，等会话文件里的正式消息到了再换下
+  let liveGhostUntil = 0;
   let ackedDone = {};
   let collapsedMachines = new Set();
   let liveSeq = 0;
@@ -1290,6 +1292,12 @@
   }
 
   function applyLiveStream(next) {
+    if (next) {
+      liveGhost = null;
+    } else if (liveStream) {
+      liveGhost = liveStream;
+      liveGhostUntil = Date.now() + 3000;
+    }
     if (!next) {
       resetLiveSmooth();
     } else {
@@ -1354,6 +1362,7 @@
       historyDraft = '';
       resetLiveSmooth();
       liveStream = null;
+      liveGhost = null;
       liveSeq += 1;
       closeSuggest();
       lastChatRenderKey = '';
@@ -1377,6 +1386,8 @@
   function applyChat(next) {
     if (!next || typeof next !== 'object') return;
     if (!state || next.spaceId !== state.selectedSpaceId) return;
+    // 正式消息到了，留着的最后一份实时内容就可以换下去了。
+    if (liveGhost && (next.messages || []).some((m) => liveMatchesMessage({ ...liveGhost, id: 'live-ghost' }, m))) liveGhost = null;
     if (olderSpaceId !== next.spaceId) {
       olderSpaceId = next.spaceId;
       olderMessages = [];
@@ -2565,6 +2576,26 @@
     post({ type: 'loadEarlier', beforeId: oldest.id });
   }
 
+  // 实时消息和某条已落盘的助手消息是不是同一条：工具 id 相同，或思考尾部相同，或正文以实时正文开头。
+  // 能对上的只会是它自己落盘的那一条（落盘时间不早于实时消息开始）；更早的回复即使开头相同也不算。
+  function liveMatchesMessage(live, m) {
+    if (!live || !m || m.role !== 'assistant') return false;
+    const liveTs = Number(live.ts) || 0;
+    if (liveTs && Number(m.ts) && Number(m.ts) < liveTs - 5000) return false;
+    // 已结束的那份实时内容不会再变，这段时间里落盘的助手消息就是它的正式版本。
+    if (live.id === 'live-ghost') return true;
+    const liveBlocks = live.blocks || [];
+    const blocks = m.blocks || [];
+    const liveToolIds = new Set(liveBlocks.filter((b) => b && b.type === 'tool' && b.tool && b.tool.id).map((b) => b.tool.id));
+    if (liveToolIds.size > 0 && blocks.some((b) => b && b.type === 'tool' && b.tool && liveToolIds.has(b.tool.id))) return true;
+    const liveThink = liveBlocks.filter((b) => b && b.type === 'thinking').map((b) => String(b.text || '')).join('').replace(/^…/, '');
+    const thinkTail = liveThink.length >= 24 ? liveThink.slice(-120) : '';
+    if (thinkTail && blocks.some((b) => b && b.type === 'thinking' && String(b.text || '').includes(thinkTail))) return true;
+    const liveText = liveBlocks.filter((b) => b && b.type === 'text').map((b) => String(b.text || '')).join('').replace(/^…/, '');
+    const joinedText = blocks.filter((b) => b && b.type === 'text').map((b) => String(b.text || '')).join('');
+    return liveText.length >= 12 && joinedText.startsWith(liveText);
+  }
+
   function renderChat() {
     if (!messagesEl || !state) return;
     const space = selectedSpace();
@@ -2590,33 +2621,24 @@
     const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages.slice();
     const working = Boolean(space && space.status === 'working');
     if (!working && liveSmooth.raf) { cancelAnimationFrame(liveSmooth.raf); liveSmooth.raf = 0; }
-    const visibleLive = working ? visibleLiveStream() : null;
-    const liveUsable = Boolean(working && visibleLive && currentChat && visibleLive.role === 'assistant');
+    if (liveGhost && (liveStream || Date.now() > liveGhostUntil)) liveGhost = null;
+    // 一轮结束时实时流先停，会话文件里的正式消息要等下一次刷新才到。这段时间把最后的内容当成
+    // 「已结束」的消息留着，等正式消息到了再换下去，最终回复就不会先消失再突然冒出来。
+    const liveRunning = working && Boolean(liveStream);
+    let visibleLive = null;
+    if (liveRunning) visibleLive = visibleLiveStream();
+    else if (liveStream || liveGhost) visibleLive = { ...(liveStream || liveGhost), id: 'live-ghost' };
+    const liveUsable = Boolean(visibleLive && currentChat && visibleLive.role === 'assistant');
     if (liveUsable) {
       // 正在进行的消息可能已经写进会话文件：找到同源的助手消息就原地替换，不再重复追加。
       // 还没落盘时按消息开始时间插入，避免中途新发的用户消息把实时思考/工具挤到后面。
-      const liveBlocks = visibleLive.blocks || [];
-      const liveToolIds = new Set(liveBlocks.filter((b) => b && b.type === 'tool' && b.tool && b.tool.id).map((b) => b.tool.id));
-      const liveThinkClean = liveBlocks.filter((b) => b && b.type === 'thinking').map((b) => String(b.text || '')).join('').replace(/^…/, '');
-      const liveThinkTail = liveThinkClean.length >= 24 ? liveThinkClean.slice(-120) : '';
-      const liveTextClean = liveBlocks.filter((b) => b && b.type === 'text').map((b) => String(b.text || '')).join('').replace(/^…/, '');
       let matchIndex = -1;
-      const liveTs = Number(visibleLive.ts) || 0;
       for (let i = messages.length - 1; i >= 0; i -= 1) {
-        const m = messages[i];
-        if (!m || m.role !== 'assistant') continue;
-        // 能和实时消息对上的只会是它自己落盘的那一条，落盘时间不会早于实时消息开始；
-        // 更早的回复即使开头相同也不能动，否则会被顶掉。
-        if (liveTs && Number(m.ts) && Number(m.ts) < liveTs - 5000) continue;
-        const blocks = m.blocks || [];
-        const sameTool = liveToolIds.size > 0 && blocks.some((b) => b && b.type === 'tool' && b.tool && liveToolIds.has(b.tool.id));
-        const sameThinking = Boolean(liveThinkTail) && blocks.some((b) => b && b.type === 'thinking' && String(b.text || '').includes(liveThinkTail));
-        const joinedText = blocks.filter((b) => b && b.type === 'text').map((b) => String(b.text || '')).join('');
-        const sameText = liveTextClean.length >= 12 && joinedText.startsWith(liveTextClean);
-        if (sameTool || sameThinking || sameText) { matchIndex = i; break; }
+        if (liveMatchesMessage(visibleLive, messages[i])) { matchIndex = i; break; }
       }
       if (matchIndex >= 0) {
-        messages[matchIndex] = visibleLive;
+        // 已结束的那份是旧的，正式消息更完整：保留正式消息，不拿它覆盖。
+        if (visibleLive.id !== 'live-ghost') messages[matchIndex] = visibleLive;
       } else {
         const liveTs = Number(visibleLive.ts) || Date.now();
         let insertAt = messages.length;
