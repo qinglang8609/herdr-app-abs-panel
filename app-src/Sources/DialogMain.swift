@@ -676,12 +676,6 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                     self.evaluate("if (window.onFileCompletions) window.onFileCompletions(\(json));")
                 }
             }
-        case "copy":
-            let text = body["text"] as? String ?? ""
-            if !text.isEmpty {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-            }
         case "openURL":
             let urlString = body["url"] as? String ?? ""
             if let url = URL(string: urlString),

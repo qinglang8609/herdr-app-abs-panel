@@ -292,37 +292,10 @@ body.expanded.closing .card {
   padding-right: 42px;
 }
 
-.code-copy {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  padding: 1px 6px;
-  border: 0;
-  border-radius: var(--radius-tiny);
-  background: var(--hover-strong);
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--text-tiny);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.12s ease, color 0.12s ease;
-}
-
-.code-wrap:hover .code-copy,
-.code-copy:focus-visible,
-.code-copy.copied {
-  opacity: 1;
-}
-
-.code-copy:hover,
-.code-copy.copied {
-  color: var(--bright);
-}
-
 .code-lang {
   position: absolute;
   top: 5px;
-  right: 44px;
+  right: 8px;
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -334,37 +307,6 @@ body.expanded.closing .card {
   text-transform: lowercase;
   pointer-events: none;
   user-select: none;
-}
-
-.msg.assistant {
-  position: relative;
-}
-
-.msg-copy {
-  position: absolute;
-  top: 0;
-  right: 0;
-  padding: 1px 6px;
-  border: 0;
-  border-radius: var(--radius-tiny);
-  background: var(--bg);
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--text-tiny);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.12s ease, color 0.12s ease;
-}
-
-.msg.assistant:hover .msg-copy,
-.msg-copy:focus-visible,
-.msg-copy.copied {
-  opacity: 1;
-}
-
-.msg-copy:hover,
-.msg-copy.copied {
-  color: var(--bright);
 }
 
 /* ── 无 pi 工作区的开始页 ─────────────────── */
@@ -879,7 +821,8 @@ body.start-mode .composer {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-width: 94%;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
 }
 

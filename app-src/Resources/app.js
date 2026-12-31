@@ -291,14 +291,7 @@
         const codeEl = el('code');
         renderCodeWithHighlight(codeEl, codeText, langTag);
         pre.appendChild(codeEl);
-        const copyBtn = el('button', 'code-copy', '复制');
-        copyBtn.type = 'button';
-        copyBtn.addEventListener('click', (event) => {
-          event.stopPropagation();
-          copyText(codeText, copyBtn);
-        });
         wrap.appendChild(pre);
-        wrap.appendChild(copyBtn);
         container.appendChild(wrap);
         continue;
       }
@@ -1987,20 +1980,6 @@
     return value.length > limit ? value.slice(0, limit) + '…' : value;
   }
 
-  function copyText(text, btn) {
-    if (!text) return;
-    post({ type: 'copy', text });
-    if (!btn) return;
-    if (!btn.dataset.label) btn.dataset.label = btn.textContent;
-    btn.textContent = '已复制';
-    btn.classList.add('copied');
-    clearTimeout(btn._copyTimer);
-    btn._copyTimer = setTimeout(() => {
-      btn.textContent = btn.dataset.label;
-      btn.classList.remove('copied');
-    }, 1200);
-  }
-
   const ICONS = {
     sparkle: '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M6 1.2 7.3 4.7 10.8 6 7.3 7.3 6 10.8 4.7 7.3 1.2 6 4.7 4.7Z" fill="currentColor"/></svg>',
     run: '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.2" width="9" height="7.6" rx="1.6"/><path d="M3.6 4.7 5.4 6 3.6 7.3M6.4 7.3h2"/></svg>',
@@ -2337,13 +2316,6 @@
       host.appendChild(el('span', 'stream-cursor'));
     }
     row.appendChild(bubble);
-    const copy = el('button', 'msg-copy', '复制');
-    copy.type = 'button';
-    copy.addEventListener('click', (event) => {
-      event.stopPropagation();
-      copyText(text, copy);
-    });
-    row.appendChild(copy);
     return row;
   }
 
