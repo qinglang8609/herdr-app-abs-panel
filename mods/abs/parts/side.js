@@ -10,7 +10,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, machines, run, theme, shared, setShared, openOverlay, pickFolder, window as win, exec, home } from "herdr";
+import { spaces, panes, machines, run, theme, shared, setShared, openOverlay, pickFolder, layoutOptions, window as win, exec, home } from "herdr";
 import { icon, alpha, own, age, lead, machineOf, diffStat, readAppearance, writeAppearance, installThemes, APPEARANCES } from "./lib.js";
 
 const ROW = 30;
@@ -33,17 +33,31 @@ export const projectName = (space) => space.name;
 // ---- The strip over the sidebar: room for the window buttons, fold. -------
 export class SideTop {
   init(cx) {
+    this.petVisible = null;
     cx.spawn(async () => {
       await installThemes();
-      if (shared("herdrfloat.visible") ?? true) launchFloating();
+      this.syncPetOption();
     });
+    cx.timer.every(800, () => this.syncPetOption());
+  }
+
+  // 浮动宠物开关放在 Settings > Look 的布局选项里（layouts/abs.json 的 options.floating_pet）。
+  syncPetOption() {
+    const want = layoutOptions().floating_pet !== false;
+    if (this.petVisible === want) return;
+    const prev = this.petVisible;
+    this.petVisible = want;
+    setShared("herdrfloat.visible", want);
+    if (want) {
+      if (prev === false) setShared("herdrfloat.resetAt", Date.now());
+      launchFloating();
+    }
   }
 
   render() {
     const t = theme();
     const w = win() ?? {};
     const mac = w.platform === "macos" && !w.fullscreen;
-    const floatVisible = shared("herdrfloat.visible") ?? true;
     return h_flex()
       .size_full()
       .pl(mac ? 84 : 14)
@@ -51,28 +65,6 @@ export class SideTop {
       .gap(2)
       .items_center()
       .child(div().flex_1())
-      .child(
-        own(
-          div()
-            .id("st-float-toggle")
-            .p(6)
-            .rounded(7)
-            .text_color(t.muted)
-            .cursor_pointer()
-            .hover((s) => s.bg(t.hover).text_color(t.foreground))
-            .tooltip(floatVisible ? "Hide floating button" : "Show floating button")
-            .on_click(() => {
-              const next = !floatVisible;
-              setShared("herdrfloat.visible", next);
-              if (next) {
-                // 每次点「显示」重置到当前屏幕右下角，避免桌宠留在已断开的外接屏。
-                setShared("herdrfloat.resetAt", Date.now());
-                launchFloating();
-              }
-            })
-            .child(svg(icon(floatVisible ? "float-pill" : "float-pill-off")).size(16)),
-        ),
-      )
       .child(
         own(
           div()

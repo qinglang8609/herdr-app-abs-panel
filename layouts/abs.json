@@ -186,5 +186,13 @@
   "traffic_lights": [
     12,
     16
-  ]
+  ],
+  "options": {
+    "floating_pet": {
+      "kind": "switch",
+      "label": "Floating pet",
+      "description": "显示桌宠和浮动对话按钮",
+      "default": true
+    }
+  }
 }
