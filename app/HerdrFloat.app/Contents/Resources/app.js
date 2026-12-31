@@ -1371,6 +1371,23 @@
       earlierLoading = false;
       seenEntryKeys = new Set();
       seenPartKeys = new Set();
+    } else if (chat && chat.spaceId === next.spaceId && next.messages && next.messages.length) {
+      // 同一工作区继续对话：把已显示但滑出后端 5 轮窗口的旧消息并入 olderMessages，不丢历史；
+      // 只有切换工作区才重新按 5 轮统计。
+      const newIds = new Set(next.messages.map((m) => m.id));
+      const olderIds = new Set(olderMessages.map((m) => m.id));
+      const dropped = (chat.messages || []).filter((m) => m.id && !newIds.has(m.id) && !olderIds.has(m.id));
+      if (dropped.length) {
+        olderMessages = olderMessages.concat(dropped);
+        moreEarlier = true;
+      }
+      // 去掉 older 里已被新窗口覆盖的部分（加载更早后后端窗口可能前移）。
+      if (olderMessages.length) {
+        const firstNewId = next.messages[0].id;
+        const idx = olderMessages.findIndex((m) => m.id === firstNewId);
+        if (idx >= 0) olderMessages = olderMessages.slice(0, idx);
+      }
+      if (next.hasEarlier) moreEarlier = true;
     }
     // 空占位 DTO 不覆盖已有缓存，避免切换瞬间把内容冲成空白。
     const isEmpty = (next.messages || []).length === 0

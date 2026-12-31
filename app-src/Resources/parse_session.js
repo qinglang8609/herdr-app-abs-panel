@@ -1,6 +1,6 @@
 const fs = require("fs");
 const file = process.argv[1];
-const limit = parseInt(process.argv[2] || "80", 10) || 80;
+const limit = parseInt(process.argv[2] || "5", 10) || 5;
 const before = process.argv[3] || "";
 const lines = fs.readFileSync(file, "utf8").split("\n");
 
@@ -81,6 +81,7 @@ for (const entry of entries) {
 }
 let last = entries[entries.length - 1];
 let lastHasParent = Boolean(last && typeof last.parentId === "string" && byId.has(last.parentId));
+let truncatedHead = Boolean(entries[0] && typeof entries[0].parentId === "string" && entries[0].parentId && !byId.has(entries[0].parentId));
 let path = entries;
 if (last && typeof last.id === "string" && byId.has(last.id) && (lastHasParent || entries.length === 1)) {
   const chain = [];
@@ -260,16 +261,29 @@ for (const entry of visible) {
   }
 }
 
+function roundWindowStart(list, rounds) {
+  if (!(rounds > 0) || !list.length) return 0;
+  let seen = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].role === "user") {
+      seen += 1;
+      if (seen >= rounds) return i;
+    }
+  }
+  return 0;
+}
 let hasEarlier = false;
 let windowMessages = messages;
 if (before) {
   const idx = messages.findIndex((m) => m.id === before);
   const prefix = idx >= 0 ? messages.slice(0, idx) : messages;
-  hasEarlier = prefix.length > limit;
-  windowMessages = prefix.slice(-limit);
+  const start = roundWindowStart(prefix, limit);
+  hasEarlier = start > 0;
+  windowMessages = prefix.slice(start);
 } else {
-  hasEarlier = messages.length > limit;
-  windowMessages = messages.slice(-limit);
+  const start = roundWindowStart(messages, limit);
+  hasEarlier = truncatedHead || start > 0;
+  windowMessages = messages.slice(start);
 }
 const questionnaires = before ? [] : calls.filter((call) => !answered.has(call.toolCallId));
 process.stdout.write(JSON.stringify({

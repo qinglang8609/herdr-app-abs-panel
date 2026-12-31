@@ -273,7 +273,7 @@ enum Logic {
         return "--" + trimmed.replacingOccurrences(of: "/", with: "-") + "--"
     }
 
-    static func parsePiMessages(_ data: Data, limit: Int = 80) -> [ChatMessageDTO] {
+    static func parsePiMessages(_ data: Data, limit: Int = 5) -> [ChatMessageDTO] {
         parsePiSession(data, limit: limit).messages
     }
 
@@ -545,15 +545,37 @@ enum Logic {
         return out
     }
 
-    static func parsePiSession(_ data: Data, limit: Int = 80, before: String? = nil) -> PiSessionDTO {
+    static func parsePiSession(_ data: Data, limit: Int = 5, before: String? = nil) -> PiSessionDTO {
         buildSession(entries: parsePiEntries(data), limit: limit, before: before)
     }
 
-    static func buildSession(entries: [PiEntryLite], limit: Int = 80, before: String? = nil) -> PiSessionDTO {
+    // 按「用户说话 → LLM 回复」一轮统计：从后往前取 rounds 轮（含该轮用户消息及其后的助手/笔记），
+    // 返回窗口起点下标；不足 rounds 轮则从 0 开始。
+    static func roundWindowStart(_ messages: [ChatMessageDTO], rounds: Int) -> Int {
+        guard rounds > 0, !messages.isEmpty else { return 0 }
+        var seen = 0
+        var start = 0
+        var i = messages.count - 1
+        while i >= 0 {
+            if messages[i].role == "user" {
+                seen += 1
+                if seen >= rounds { start = i; break }
+            }
+            i -= 1
+        }
+        return start
+    }
+
+    static func buildSession(entries: [PiEntryLite], limit: Int = 5, before: String? = nil) -> PiSessionDTO {
         // 与 TUI 一致：从最后一条沿 parentId 走回根，只取当前活动分支（/tree 留下的旧分支不显示）。
         var byId: [String: Int] = [:]
         for (index, entry) in entries.enumerated() where !entry.id.isEmpty { byId[entry.id] = index }
         var path: [PiEntryLite] = entries
+        // 尾部窗口：第一条的 parentId 不在本批里，说明前面还有历史（加载更早可用）。
+        var truncatedHead = false
+        if let first = entries.first, let parentId = first.parentId, !parentId.isEmpty, byId[parentId] == nil {
+            truncatedHead = true
+        }
         if let last = entries.last, !last.id.isEmpty, let start = byId[last.id] {
             var chain: [PiEntryLite] = []
             var current: Int? = start
@@ -652,20 +674,23 @@ enum Logic {
             }
             calls.append(contentsOf: entry.calls)
         }
-        // before：取这条消息之前的一页（加载更早）；否则取最后一页。
+        // 按轮取窗口：默认最近 limit 轮（用户+助手为一轮）；before 取该消息之前的 limit 轮。
         var hasEarlier = false
         if let before = before, !before.isEmpty {
             if let idx = messages.firstIndex(where: { $0.id == before }) {
                 let prefix = Array(messages[..<idx])
-                hasEarlier = prefix.count > limit
-                messages = Array(prefix.suffix(limit))
+                let start = roundWindowStart(prefix, rounds: limit)
+                hasEarlier = start > 0
+                messages = Array(prefix[start...])
             } else {
-                hasEarlier = messages.count > limit
-                messages = Array(messages.suffix(limit))
+                let start = roundWindowStart(messages, rounds: limit)
+                hasEarlier = truncatedHead || start > 0
+                messages = Array(messages[start...])
             }
         } else {
-            hasEarlier = messages.count > limit
-            messages = Array(messages.suffix(limit))
+            let start = roundWindowStart(messages, rounds: limit)
+            hasEarlier = truncatedHead || start > 0
+            messages = Array(messages[start...])
         }
         let pending = before == nil ? calls.filter { !answered.contains($0.toolCallId) } : []
         return PiSessionDTO(messages: messages, questionnaires: pending,
