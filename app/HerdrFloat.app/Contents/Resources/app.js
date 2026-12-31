@@ -173,6 +173,88 @@
     return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
   }
 
+  // 轻量代码高亮：按行缓存 token，避免每帧重复解析；不支持的语言保持纯文本。
+  const CODE_LANG_ALIASES = {
+    js: 'js', javascript: 'js', jsx: 'js', ts: 'js', typescript: 'js', tsx: 'js', mjs: 'js', cjs: 'js',
+    json: 'json', jsonc: 'json',
+    sh: 'sh', bash: 'sh', shell: 'sh', zsh: 'sh',
+    py: 'py', python: 'py',
+    go: 'go', golang: 'go',
+    rs: 'rs', rust: 'rs',
+  };
+  const CODE_KEYWORDS = {
+    js: ['const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'do', 'class', 'new', 'import', 'export', 'from', 'default', 'async', 'await', 'try', 'catch', 'finally', 'throw', 'switch', 'case', 'break', 'continue', 'typeof', 'instanceof', 'in', 'of', 'this', 'null', 'undefined', 'true', 'false', 'extends', 'super', 'yield', 'static', 'get', 'set', 'delete', 'void', 'with', 'interface', 'type', 'enum', 'implements', 'readonly', 'public', 'private', 'protected', 'as', 'namespace', 'declare'],
+    py: ['def', 'class', 'return', 'if', 'elif', 'else', 'for', 'while', 'in', 'not', 'and', 'or', 'is', 'None', 'True', 'False', 'import', 'from', 'as', 'with', 'try', 'except', 'finally', 'raise', 'pass', 'break', 'continue', 'lambda', 'yield', 'global', 'nonlocal', 'assert', 'del', 'async', 'await', 'self', 'print'],
+    sh: ['if', 'then', 'else', 'elif', 'fi', 'for', 'in', 'do', 'done', 'case', 'esac', 'function', 'while', 'until', 'select', 'time', 'return', 'exit', 'export', 'local', 'readonly', 'declare', 'typeset', 'unset', 'shift', 'source', 'alias', 'eval', 'exec', 'set', 'trap', 'break', 'continue', 'true', 'false'],
+    go: ['package', 'import', 'func', 'return', 'if', 'else', 'for', 'range', 'switch', 'case', 'default', 'break', 'continue', 'type', 'struct', 'interface', 'map', 'chan', 'go', 'defer', 'var', 'const', 'nil', 'true', 'false', 'fallthrough', 'goto', 'select'],
+    rs: ['fn', 'let', 'mut', 'const', 'static', 'struct', 'enum', 'impl', 'trait', 'pub', 'use', 'mod', 'match', 'if', 'else', 'loop', 'while', 'for', 'in', 'return', 'break', 'continue', 'move', 'ref', 'as', 'where', 'unsafe', 'async', 'await', 'self', 'Self', 'super', 'crate', 'type', 'dyn', 'true', 'false', 'Some', 'None', 'Ok', 'Err'],
+  };
+  const tokenLineCache = new Map();
+  function codeLangKey(raw) {
+    const k = String(raw || '').trim().toLowerCase().split(/\s+/)[0] || '';
+    return CODE_LANG_ALIASES[k] || '';
+  }
+  function tokenizeCodeLine(lang, line) {
+    const out = [];
+    const pushPlain = (text) => { if (text) out.push({ text, cls: '' }); };
+    let regex, classify;
+    if (lang === 'json') {
+      regex = /(\/\/.*$)|("(?:\\.|[^"\\])*")(?=\s*:)|("(?:\\.|[^"\\])*")|(\b(?:true|false|null)\b)|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)/g;
+      classify = (m) => (m[1] ? 'tok-com' : m[2] ? 'tok-prop' : m[3] ? 'tok-str' : m[4] ? 'tok-kw' : 'tok-num');
+    } else if (lang === 'sh') {
+      regex = /(#[^\n]*)|("(?:\\.|[^"\\])*"|'[^']*')|(\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[0-9@#?*!$-])|(\b[A-Za-z_][\w-]*\b)(?=\s*\()|(\b(?:if|then|else|elif|fi|for|in|do|done|case|esac|function|while|until|select|time|return|exit|export|local|readonly|declare|typeset|unset|shift|source|alias|eval|exec|set|trap|break|continue|true|false)\b)|(\b\d+(?:\.\d+)?\b)|(\|[|&]?|&&|\|\||[<>]=?|<<|>>)/g;
+      classify = (m) => (m[1] ? 'tok-com' : m[2] ? 'tok-str' : m[3] ? 'tok-var' : m[4] ? 'tok-fn' : m[5] ? 'tok-kw' : m[6] ? 'tok-num' : 'tok-op');
+    } else if (lang === 'py') {
+      regex = /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(\b[A-Za-z_]\w*\b)(?=\s*\()|(@[A-Za-z_]\w*)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_]\w*\b)/g;
+      const kw = new Set(CODE_KEYWORDS.py);
+      classify = (m) => (m[1] ? 'tok-com' : m[2] ? 'tok-str' : m[3] ? 'tok-fn' : m[4] ? 'tok-prop' : m[5] ? 'tok-num' : kw.has(m[6]) ? 'tok-kw' : '');
+    } else {
+      const kw = new Set(CODE_KEYWORDS[lang] || CODE_KEYWORDS.js);
+      regex = /(\/\/.*$|\/\*.*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(\b\d[\w.]*\b)|(\b[A-Za-z_$][\w$]*\b)(?=\s*\()|([A-Za-z_$][\w$]*)(?=\s*:)|(\b[A-Za-z_$][\w$]*\b)/g;
+      classify = (m) => (m[1] ? 'tok-com' : m[2] ? 'tok-str' : m[3] ? 'tok-num' : m[4] ? 'tok-fn' : m[5] ? 'tok-prop' : kw.has(m[6]) ? 'tok-kw' : '');
+    }
+    let last = 0;
+    let m;
+    regex.lastIndex = 0;
+    while ((m = regex.exec(line))) {
+      if (m.index > last) pushPlain(line.slice(last, m.index));
+      const cls = classify(m);
+      if (cls) out.push({ text: m[0], cls });
+      else pushPlain(m[0]);
+      last = m.index + m[0].length;
+      if (m[0].length === 0) regex.lastIndex += 1;
+    }
+    if (last < line.length) pushPlain(line.slice(last));
+    return out;
+  }
+  function codeTokens(lang, line) {
+    const key = lang + '\u0000' + line;
+    const cached = tokenLineCache.get(key);
+    if (cached) return cached;
+    const tokens = tokenizeCodeLine(lang, line);
+    if (tokenLineCache.size > 4000) tokenLineCache.delete(tokenLineCache.keys().next().value);
+    tokenLineCache.set(key, tokens);
+    return tokens;
+  }
+  function renderCodeWithHighlight(codeEl, codeText, rawLang) {
+    const lang = codeLangKey(rawLang);
+    if (!lang) {
+      codeEl.textContent = codeText;
+      return;
+    }
+    const lines = String(codeText || '').split('\n');
+    const frag = document.createDocumentFragment();
+    for (let li = 0; li < lines.length; li++) {
+      if (li > 0) frag.appendChild(document.createTextNode('\n'));
+      const tokens = codeTokens(lang, lines[li]);
+      for (const token of tokens) {
+        if (token.cls) frag.appendChild(el('span', token.cls, token.text));
+        else frag.appendChild(document.createTextNode(token.text));
+      }
+    }
+    codeEl.appendChild(frag);
+  }
+
   function appendMarkdown(container, text) {
     const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
     let i = 0;
@@ -206,7 +288,9 @@
         const langTag = (fence[1] || '').trim().split(/\s+/)[0];
         if (langTag) wrap.appendChild(el('span', 'code-lang', langTag));
         const pre = el('pre', 'code-block');
-        pre.appendChild(el('code', '', codeText));
+        const codeEl = el('code');
+        renderCodeWithHighlight(codeEl, codeText, langTag);
+        pre.appendChild(codeEl);
         const copyBtn = el('button', 'code-copy', '复制');
         copyBtn.type = 'button';
         copyBtn.addEventListener('click', (event) => {
@@ -378,6 +462,10 @@
   let pendingBySpace = new Map();
   const qDrafts = new Map();
   let answerSeq = 0;
+  const inputHistoryBySpace = new Map();
+  let historyIndex = -1;
+  let historyDraft = '';
+  let historyNavigating = false;
   let pendingAnswer = null;
   let sending = false;
   let pendingSend = null;
@@ -1192,6 +1280,8 @@
     }
     if (previousSelection !== state.selectedSpaceId) {
       chat = null;
+      historyIndex = -1;
+      historyDraft = '';
       resetLiveSmooth();
       liveStream = null;
       liveSeq += 1;
@@ -2308,6 +2398,11 @@
     if (currentQuestionnaires().length) return;
     const text = inputEl.value.trim();
     if (!text) return;
+    const history = inputHistoryBySpace.get(space.id) || [];
+    if (history[history.length - 1] !== text) history.push(text);
+    inputHistoryBySpace.set(space.id, history.slice(-50));
+    historyIndex = -1;
+    historyDraft = '';
     const messages = chat && chat.spaceId === space.id ? chat.messages : [];
     const existing = pendingsFor(space.id).filter((pending) => pending.text === text).length;
     const targetCount = userTextCount(messages, text) + existing + 1;
@@ -2557,6 +2652,7 @@
   });
 
   inputEl.addEventListener('input', () => {
+    if (!historyNavigating) historyIndex = -1;
     autoGrow();
     composerErrorEl.hidden = true;
     updateComposer();
@@ -2569,6 +2665,46 @@
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       sendMessage();
+      return;
+    }
+    if (!suggest && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
+        && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      const space = selectedSpace();
+      const list = space ? (inputHistoryBySpace.get(space.id) || []) : [];
+      if (!list.length) return;
+      const start = inputEl.selectionStart == null ? inputEl.value.length : inputEl.selectionStart;
+      const end = inputEl.selectionEnd == null ? inputEl.value.length : inputEl.selectionEnd;
+      let next = null;
+      if (event.key === 'ArrowUp' && start === 0 && end === 0) {
+        if (historyIndex === -1) {
+          historyDraft = inputEl.value;
+          historyIndex = list.length - 1;
+          next = list[historyIndex];
+        } else if (historyIndex > 0) {
+          historyIndex -= 1;
+          next = list[historyIndex];
+        } else {
+          next = list[0];
+        }
+      } else if (event.key === 'ArrowDown' && historyIndex >= 0
+          && start === inputEl.value.length && end === inputEl.value.length) {
+        if (historyIndex < list.length - 1) {
+          historyIndex += 1;
+          next = list[historyIndex];
+        } else {
+          historyIndex = -1;
+          next = historyDraft;
+        }
+      }
+      if (next !== null) {
+        event.preventDefault();
+        historyNavigating = true;
+        inputEl.value = next;
+        const pos = next.length;
+        if (inputEl.setSelectionRange) inputEl.setSelectionRange(pos, pos);
+        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+        historyNavigating = false;
+      }
     }
   });
   if (sendStopBtn) {

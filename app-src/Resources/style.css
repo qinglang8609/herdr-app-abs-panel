@@ -685,6 +685,16 @@ body.start-mode .composer {
   background: transparent;
 }
 
+.bubble pre.code-block .tok-kw { color: #c792ea; }
+.bubble pre.code-block .tok-str { color: #98c379; }
+.bubble pre.code-block .tok-num { color: #d19a66; }
+.bubble pre.code-block .tok-com { color: var(--dim); font-style: italic; }
+.bubble pre.code-block .tok-fn { color: #61afef; }
+.bubble pre.code-block .tok-prop { color: #e5c07b; }
+.bubble pre.code-block .tok-key { color: #e5c07b; }
+.bubble pre.code-block .tok-var { color: #e06c75; }
+.bubble pre.code-block .tok-op { color: #8a9bb0; }
+
 .bubble p {
   margin: 0 0 6px;
 }
