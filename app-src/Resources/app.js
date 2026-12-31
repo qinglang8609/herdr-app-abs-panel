@@ -507,10 +507,19 @@
   let earlierLoading = false;
   const chatCache = new Map();
   const CHAT_CACHE_MAX = 8;
+  const scrollBySpace = new Map();
+  const SCROLL_CACHE_MAX = 30;
+  let pendingScrollTop = null;
   function touchChatCache(spaceId, entry) {
     chatCache.delete(spaceId);
     chatCache.set(spaceId, entry);
     while (chatCache.size > CHAT_CACHE_MAX) chatCache.delete(chatCache.keys().next().value);
+  }
+  function rememberScroll(spaceId) {
+    if (!spaceId || !messagesEl) return;
+    scrollBySpace.delete(spaceId);
+    scrollBySpace.set(spaceId, { top: messagesEl.scrollTop, follow: followBottom, at: Date.now() });
+    while (scrollBySpace.size > SCROLL_CACHE_MAX) scrollBySpace.delete(scrollBySpace.keys().next().value);
   }
 
   // hc send 会给经 API 送进终端的消息包一层 <hc from="主机/ppid:123">…</hc>，气泡显示时剥掉。
@@ -1293,6 +1302,9 @@
   function applyState(next) {
     if (!next || typeof next !== 'object') return;
     const previousSelection = state ? state.selectedSpaceId : undefined;
+    if (previousSelection && next.selectedSpaceId !== previousSelection) {
+      rememberScroll(previousSelection);
+    }
     state = next;
 
     const liveSpaces = new Set((state.spaces || []).map((space) => space.id));
@@ -1301,6 +1313,9 @@
     }
     for (const spaceId of [...chatCache.keys()]) {
       if (!liveSpaces.has(spaceId)) chatCache.delete(spaceId);
+    }
+    for (const spaceId of [...scrollBySpace.keys()]) {
+      if (!liveSpaces.has(spaceId)) scrollBySpace.delete(spaceId);
     }
     for (const [id, draft] of [...qDrafts]) {
       if (draft.spaceId && !liveSpaces.has(draft.spaceId)) qDrafts.delete(id);
@@ -1323,9 +1338,12 @@
       liveSeq += 1;
       closeSuggest();
       lastChatRenderKey = '';
-      pendingScroll = true;
+      const savedScroll = scrollBySpace.get(state.selectedSpaceId);
+      const useSaved = Boolean(cached && savedScroll && !savedScroll.follow);
+      followBottom = useSaved ? false : true;
+      pendingScrollTop = useSaved ? savedScroll.top : null;
+      pendingScroll = !useSaved;
       scrollOnChatLoad = !cached;
-      followBottom = true;
     }
     document.getElementById('conn-error').textContent = state.error || '';
     renderSpaces();
@@ -2540,8 +2558,14 @@
 
     if (nearBottom || pendingScroll) {
       messagesEl.scrollTop = messagesEl.scrollHeight;
+      pendingScrollTop = null;
       followBottom = true;
       if (newMsgBtn) newMsgBtn.hidden = true;
+    } else if (pendingScrollTop !== null) {
+      const restoreTop = pendingScrollTop;
+      pendingScrollTop = null;
+      messagesEl.scrollTop = Math.min(restoreTop, messagesEl.scrollHeight);
+      if (newMsgBtn) newMsgBtn.hidden = messagesEl.scrollTop + messagesEl.clientHeight >= messagesEl.scrollHeight - 30;
     } else {
       messagesEl.scrollTop = previousScrollTop;
       if (newMsgBtn && !suppressNewMsgOnce) newMsgBtn.hidden = false;
@@ -2622,6 +2646,7 @@
     autoGrow();
     saveCurrentDraft();
     pendingScroll = true;
+    pendingScrollTop = null;
     followBottom = true;
     renderChat();
     updateComposer();
@@ -2791,7 +2816,7 @@
   messagesEl.addEventListener('wheel', (event) => {
     if (event.ctrlKey || event.deltaMode !== 1) return;
     event.preventDefault();
-    if (event.deltaY < 0) followBottom = false;
+    if (event.deltaY < 0) { followBottom = false; pendingScrollTop = null; }
     const maxTop = Math.max(0, messagesEl.scrollHeight - messagesEl.clientHeight);
     const base = smoothTarget === null ? messagesEl.scrollTop : smoothTarget;
     smoothTarget = Math.max(0, Math.min(maxTop, base + event.deltaY * 48));
@@ -2808,6 +2833,7 @@
     minimapFrame = requestAnimationFrame(() => {
       minimapFrame = 0;
       followBottom = messagesEl.scrollTop + messagesEl.clientHeight >= messagesEl.scrollHeight - 80;
+      rememberScroll(state && state.selectedSpaceId);
       updateMinimapActive();
       // 回到最底：收起“有新消息”提示。
       if (newMsgBtn && messagesEl.scrollTop + messagesEl.clientHeight >= messagesEl.scrollHeight - 30) {
