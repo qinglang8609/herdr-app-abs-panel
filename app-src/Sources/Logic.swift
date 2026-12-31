@@ -74,6 +74,7 @@ struct ModelOptionDTO: Codable, Equatable {
     let id: String
     let name: String
     let levels: [String]
+    var contextWindow: Int? = nil
 }
 
 struct TodoItemDTO: Codable, Equatable {
@@ -97,6 +98,7 @@ struct PiSessionDTO: Codable {
     var modelProvider: String? = nil
     var thinking: String? = nil
     var hasEarlier: Bool = false
+    var contextTokens: Int? = nil
 }
 
 struct ChatDTO: Codable {
@@ -112,6 +114,7 @@ struct ChatDTO: Codable {
     var models: [ModelOptionDTO] = []
     var todo: TodoDTO? = nil
     var hasEarlier: Bool = false
+    var contextTokens: Int? = nil
 }
 
 struct EarlierDTO: Codable {
@@ -177,6 +180,7 @@ struct PiEntryLite {
     var customText: String = ""
     var display: Bool = true
     var calls: [QuestionnaireDTO] = []
+    var contextTokens: Int? = nil
 }
 
 enum Logic {
@@ -399,8 +403,10 @@ enum Logic {
                 let levels = map.keys.sorted {
                     (thinkingLevelOrder.firstIndex(of: $0) ?? 99) < (thinkingLevelOrder.firstIndex(of: $1) ?? 99)
                 }
+                let window = (model["contextWindow"] as? NSNumber)?.intValue
                 out.append(ModelOptionDTO(provider: provider, id: id, name: name,
-                                          levels: levels.isEmpty ? thinkingLevelOrder : levels))
+                                          levels: levels.isEmpty ? thinkingLevelOrder : levels,
+                                          contextWindow: window))
             }
         }
         return out
@@ -457,6 +463,18 @@ enum Logic {
                 e.isError = (message["isError"] as? Bool) ?? false
                 e.output = clip(contentText(message["content"]), 2500)
             } else if role == "user" || role == "assistant" {
+                if role == "assistant" {
+                    let stop = message["stopReason"] as? String ?? ""
+                    if stop != "aborted" && stop != "error", let usage = message["usage"] as? [String: Any] {
+                        let total = (usage["totalTokens"] as? NSNumber)?.intValue ?? 0
+                        let input = (usage["input"] as? NSNumber)?.intValue ?? 0
+                        let output = (usage["output"] as? NSNumber)?.intValue ?? 0
+                        let cacheRead = (usage["cacheRead"] as? NSNumber)?.intValue ?? 0
+                        let cacheWrite = (usage["cacheWrite"] as? NSNumber)?.intValue ?? 0
+                        let sum = total > 0 ? total : (input + output + cacheRead + cacheWrite)
+                        if sum > 0 { e.contextTokens = sum }
+                    }
+                }
                 var texts: [String] = []
                 var blocks: [ChatBlockDTO] = []
                 if let content = message["content"] as? String {
@@ -580,6 +598,7 @@ enum Logic {
         var currentModel: String?
         var currentProvider: String?
         var currentThinking: String?
+        var contextTokens: Int?
         for entry in visible {
             let ts = entry.ts
             let entryId = entry.id
@@ -593,6 +612,7 @@ enum Logic {
                 continue
             }
             if entry.type == "compaction" || entry.type == "branch_summary" {
+                contextTokens = nil
                 if !entry.summary.isEmpty {
                     messages.append(ChatMessageDTO(id: entryId, role: "note", text: entry.summary,
                                                    blocks: [], ts: ts, kind: entry.type == "compaction" ? "compaction" : "branch"))
@@ -608,6 +628,7 @@ enum Logic {
                 continue
             }
             guard entry.type == "message", entry.role == "user" || entry.role == "assistant" else { continue }
+            if entry.role == "assistant", let tokens = entry.contextTokens { contextTokens = tokens }
             if entry.role == "user" {
                 if entry.text.isEmpty || entry.text.hasPrefix("<hc>") { continue }
                 messages.append(ChatMessageDTO(id: entryId, role: "user", text: entry.text, blocks: entry.blocks, ts: ts, kind: nil))
@@ -649,7 +670,8 @@ enum Logic {
         let pending = before == nil ? calls.filter { !answered.contains($0.toolCallId) } : []
         return PiSessionDTO(messages: messages, questionnaires: pending,
                             model: currentModel, modelProvider: currentProvider,
-                            thinking: currentThinking, hasEarlier: hasEarlier)
+                            thinking: currentThinking, hasEarlier: hasEarlier,
+                            contextTokens: contextTokens)
     }
 
     static func answerSteps(terminal: String, answers: [[String: Any]], questions: [[String: Any]], cancel: Bool) -> (steps: [[String]], error: String?) {

@@ -473,7 +473,6 @@
   let sendSeq = 0;
   let popoverOpen = false;
   let metaOpen = null;
-  let metaSearch = '';
   let lastMetaOptionsKey = '';
   let todoOpen = false;
   const groupToggles = new Map();
@@ -511,6 +510,13 @@
   function stripHcTag(text) {
     const wrapped = /^\s*<hc\b[^>]*>([\s\S]*)<\/hc>\s*$/.exec(text);
     return wrapped ? wrapped[1] : text;
+  }
+
+  function formatTokens(count) {
+    const n = Number(count) || 0;
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}K`;
+    return String(Math.round(n));
   }
 
   function messageSelectionActive() {
@@ -561,7 +567,6 @@
   function closeMetaPopover() {
     if (!metaOpen) return;
     metaOpen = null;
-    metaSearch = '';
     lastMetaOptionsKey = '';
     metaPopover.hidden = true;
     metaPopover.classList.remove('start');
@@ -625,12 +630,10 @@
         metaOptionsEl.appendChild(el('div', 'meta-empty', '读不到模型列表'));
         return;
       }
-      const makeRow = (m) => {
+      for (const m of models) {
         const current = m.id === sel.model && (!sel.provider || m.provider === sel.provider);
         const row = el('button', 'meta-option' + (current ? ' selected' : ''));
         row.type = 'button';
-        row.dataset.provider = m.provider || '';
-        row.dataset.model = m.id || '';
         row.appendChild(el('span', 'meta-option-name', m.name || m.id));
         if (current) row.appendChild(el('span', 'meta-option-mark', '✓'));
         row.addEventListener('click', () => {
@@ -647,50 +650,7 @@
             post({ type: 'setModel', terminal: space.terminal, provider: m.provider, id: m.id });
           }
         });
-        return row;
-      };
-      const listEl = el('div', 'meta-list');
-      const renderRows = () => {
-        listEl.textContent = '';
-        const q = String(metaSearch || '').trim().toLowerCase();
-        const shown = q
-          ? models.filter((m) => `${m.name || ''} ${m.id || ''} ${m.provider || ''}`.toLowerCase().includes(q))
-          : models;
-        if (!shown.length) {
-          listEl.appendChild(el('div', 'meta-empty', '没有匹配的模型'));
-          return;
-        }
-        for (const m of shown) listEl.appendChild(makeRow(m));
-      };
-      if (models.length > 5) {
-        const searchWrap = el('div', 'meta-search');
-        const searchInput = el('input', 'meta-search-input');
-        searchInput.type = 'text';
-        searchInput.placeholder = '搜索模型…';
-        searchInput.spellcheck = false;
-        searchInput.value = metaSearch;
-        searchInput.addEventListener('input', () => {
-          metaSearch = searchInput.value;
-          renderRows();
-        });
-        searchInput.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter' && !event.isComposing) {
-            event.preventDefault();
-            const first = listEl.querySelector('.meta-option');
-            if (first) first.click();
-          }
-        });
-        searchWrap.appendChild(searchInput);
-        metaOptionsEl.appendChild(searchWrap);
-      }
-      renderRows();
-      metaOptionsEl.appendChild(listEl);
-      metaOptionsEl.scrollTop = 0;
-      if (models.length > 5) {
-        requestAnimationFrame(() => {
-          const input = metaOptionsEl.querySelector('.meta-search-input');
-          if (input && !metaPopover.hidden) input.focus();
-        });
+        metaOptionsEl.appendChild(row);
       }
       return;
     }
@@ -779,6 +739,7 @@
     thinkingBtn.disabled = !ready;
     if (startModelBtn) startModelBtn.disabled = !ready;
     if (startThinkingBtn) startThinkingBtn.disabled = !ready;
+    renderHeader();
     if (metaOpen) renderMetaOptions();
   }
 
@@ -792,7 +753,6 @@
     closePopover();
     closeTodoPopover();
     metaOpen = kind;
-    metaSearch = '';
     lastMetaOptionsKey = '';
     metaAnchor = trigger || (kind === 'model' ? modelBtn : thinkingBtn);
     metaPopover.hidden = false;
@@ -1534,11 +1494,27 @@
   }
 
   let lastHeaderKey = null;
+  function headerUsage() {
+    const c = currentChatObj();
+    if (!c) return '';
+    const matched = matchedModel(c);
+    const ctxWindow = Number((matched && matched.contextWindow) || 0);
+    if (c.contextTokens != null && ctxWindow > 0) {
+      return `${((Number(c.contextTokens) / ctxWindow) * 100).toFixed(1)}%/${formatTokens(ctxWindow)}`;
+    }
+    if (c.contextTokens != null) return formatTokens(c.contextTokens);
+    return '';
+  }
+
   function renderHeader() {
     const space = selectedSpace();
+    const c = currentChatObj();
+    const matched = matchedModel(c);
+    const usage = headerUsage();
     const headerKey = (space
       ? [space.id, space.name, space.machine, space.terminal, space.status, space.agents ? space.agents.length : 0].join('|')
-      : 'none') + '||' + ((state && state.error) || '');
+      : 'none') + '||' + ((state && state.error) || '') + '||'
+      + (c ? [c.model || '', c.modelProvider || '', c.thinking || '', c.contextTokens == null ? '' : c.contextTokens, matched ? matched.contextWindow || '' : ''].join('|') : '');
     if (headerKey === lastHeaderKey) return;
     lastHeaderKey = headerKey;
     const nameEl = document.getElementById('chat-name');
@@ -1556,7 +1532,8 @@
     const parts = [machineLabel];
     if (space.terminal) parts.push(space.terminal);
     if (space.agents && space.agents.length > 1) parts.push(`${space.agents.length} 个 AI`);
-    subEl.textContent = space.terminal ? parts.join(' · ') : `${machineLabel} · 没有运行中的 AI`;
+    const baseSub = space.terminal ? parts.join(' · ') : `${machineLabel} · 没有运行中的 AI`;
+    subEl.textContent = usage ? `${baseSub} · ${usage}` : baseSub;
 
     wsName.textContent = `工作区 · ${space.name || '未命名'}`;
     workspaceBtn.title = `切换工作区（当前：${space.name || '未命名'}）`;

@@ -131,6 +131,7 @@ for (const entry of visible) {
 }
 
 const messages = [];
+let contextTokens = null;
 let currentModel = null;
 let currentProvider = null;
 let currentThinking = null;
@@ -147,6 +148,7 @@ for (const entry of visible) {
     continue;
   }
   if (entry.type === "compaction" || entry.type === "branch_summary") {
+    contextTokens = null;
     const summary = typeof entry.summary === "string" ? entry.summary.trim() : "";
     if (summary) {
       messages.push({
@@ -179,6 +181,11 @@ for (const entry of visible) {
   const message = entry.message || {};
   const role = message.role;
   if (role !== "user" && role !== "assistant") continue;
+  if (role === "assistant" && message.usage && message.stopReason !== "aborted" && message.stopReason !== "error") {
+    const u = message.usage;
+    const total = Number(u.totalTokens) || (Number(u.input || 0) + Number(u.output || 0) + Number(u.cacheRead || 0) + Number(u.cacheWrite || 0));
+    if (total > 0) contextTokens = total;
+  }
 
   const texts = [];
   const blocks = [];
@@ -272,4 +279,5 @@ process.stdout.write(JSON.stringify({
   model: currentModel,
   modelProvider: currentProvider,
   thinking: currentThinking,
+  contextTokens,
 }));

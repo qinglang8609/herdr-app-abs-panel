@@ -434,7 +434,8 @@ final class Backend {
         ChatDTO(spaceId: spaceId, terminal: terminal, status: status,
                 messages: session.messages, questionnaires: session.questionnaires, error: nil,
                 model: session.model, modelProvider: session.modelProvider, thinking: session.thinking,
-                models: modelsFor(machine: machine), hasEarlier: session.hasEarlier)
+                models: modelsFor(machine: machine), hasEarlier: session.hasEarlier,
+                contextTokens: session.contextTokens)
     }
 
     func loadChat(spaceId: String, terminal: String, cwd: String, machine: String?, status: String?,
