@@ -1848,12 +1848,16 @@
     const lastPart = parts[parts.length - 1];
     const onlyThinking = parts.length > 0 && parts.every((part) => part.type === 'thinking');
     const thinkingNow = running && Boolean(lastPart && lastPart.type === 'thinking');
-    const label = running ? (thinkingNow ? '思考中…' : '处理中…') : (onlyThinking ? '已思考，用时' : '已完成，用时');
-    head.appendChild(el('span', 'process-label' + (running ? ' shimmer' : ''), label));
     const startTs = entry.startTs || (running ? Date.now() : 0);
     const durationText = running
       ? formatDuration(Date.now() - startTs, true)
       : formatDuration((entry.endTs || 0) - (entry.startTs || 0), false);
+    const label = running
+      ? (thinkingNow ? '思考中…' : '处理中…')
+      : (onlyThinking
+        ? (durationText ? '已思考，用时' : '已思考')
+        : (durationText ? '已完成，用时' : '已完成'));
+    head.appendChild(el('span', 'process-label' + (running ? ' shimmer' : ''), label));
     if (durationText) {
       const dur = el('span', 'process-dur', durationText);
       if (running && startTs) dur.dataset.start = String(startTs);
@@ -1960,6 +1964,7 @@
     const liveMessages = space && space.terminal && currentChat ? currentChat.messages : [];
     const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages.slice();
     const working = Boolean(space && space.status === 'working');
+    if (!working && liveSmooth.raf) { cancelAnimationFrame(liveSmooth.raf); liveSmooth.raf = 0; }
     const visibleLive = working ? visibleLiveStream() : null;
     const liveUsable = Boolean(working && visibleLive && currentChat && visibleLive.role === 'assistant');
     if (liveUsable) messages.push(visibleLive);
