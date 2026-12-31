@@ -184,6 +184,7 @@ struct PiEntryLite {
     var display: Bool = true
     var calls: [QuestionnaireDTO] = []
     var contextTokens: Int? = nil
+    var stopReason: String? = nil
 }
 
 enum Logic {
@@ -477,6 +478,7 @@ enum Logic {
             guard let message = obj["message"] as? [String: Any] else { return e }
             let role = message["role"] as? String ?? ""
             e.role = role
+            e.stopReason = message["stopReason"] as? String
             if role == "toolResult" {
                 e.toolCallId = message["toolCallId"] as? String
                 e.toolName = message["toolName"] as? String
@@ -694,7 +696,7 @@ enum Logic {
                     messages.append(ChatMessageDTO(id: entryId, role: "assistant", text: entry.text, blocks: blocks, ts: ts, kind: nil))
                 }
             }
-            calls.append(contentsOf: entry.calls)
+            calls = entry.calls
         }
         // 按轮取窗口：默认最近 limit 轮（用户+助手为一轮）；before 取该消息之前的 limit 轮。
         var hasEarlier = false
@@ -743,7 +745,12 @@ enum Logic {
             } else { trimmed.append(msg) }
         }
         let finalMessages = Array(trimmed.reversed())
-        let pending = before == nil ? calls.filter { !answered.contains($0.toolCallId) } : []
+        // 只有「最后一条消息是助手消息、而且没被中断」时，它里面的提问才算没回答。
+        // 被 Esc 取消的那一轮不会再有结果，不能让浮窗一直等着它。
+        let tail = visible.last
+        let awaiting = tail?.type == "message" && tail?.role == "assistant"
+            && tail?.stopReason != "aborted" && tail?.stopReason != "error"
+        let pending = (before == nil && awaiting) ? calls.filter { !answered.contains($0.toolCallId) } : []
         return PiSessionDTO(messages: finalMessages, questionnaires: pending,
                             model: currentModel, modelProvider: currentProvider,
                             thinking: currentThinking, hasEarlier: hasEarlier,
@@ -800,6 +807,12 @@ enum Logic {
         check(piSlug(forCwd: "/tmp/") == "--tmp--", "slug trims trailing slash")
         check(clipTail("abcdef", 3) == "…def", "clipTail keeps latest tail")
         check(clipTail("abc", 3) == "abc", "clipTail leaves short text")
+        do {
+            let started = Date()
+            let r = runProcess("/bin/sh", ["-c", "head -c 300000 /dev/zero | tr '\\0' x >&2; echo done"], timeout: 12)
+            check(r.code == 0 && String(decoding: r.out, as: UTF8.self) == "done\n", "runProcess reads stdout and stderr together")
+            check(Date().timeIntervalSince(started) < 5, "runProcess does not stall on a full stderr pipe")
+        }
 
         let herdr = """
         {"spaces":[{"id":"a","name":"local","machine":null,"active":true,"tabs":[{"terminals":[{"terminal":"t1","status":"working","app":"pi","sub_agents":[]}]}]},{"id":"b","name":"remote","machine":"fnos","active":false,"tabs":[{"terminals":[{"terminal":"fnos/t3","status":"idle","app":"pi","sub_agents":[{"status":"working","app":"pi"}]}]}]}]}
@@ -849,6 +862,9 @@ enum Logic {
         check(openSession.questionnaires.first?.questions.first?.options.count == 2, "question options")
         let closedSession = parsePiSession(Data((questionCall + "\n" + questionResult + "\n").utf8))
         check(closedSession.questionnaires.isEmpty, "answered questionnaire cleared")
+        let abortedLine = questionCall.replacingOccurrences(of: "\"role\":\"assistant\"", with: "\"role\":\"assistant\",\"stopReason\":\"aborted\"")
+        let abortedSession = parsePiSession(Data((abortedLine + "\n").utf8))
+        check(abortedSession.questionnaires.isEmpty, "aborted questionnaire is not pending")
 
         let meta = """
         {"type":"model_change","provider":"agent2api","modelId":"M1"}

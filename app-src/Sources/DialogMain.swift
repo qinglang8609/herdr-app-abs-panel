@@ -17,6 +17,8 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private let backend = Backend()
     private let workQueue = DispatchQueue(label: "herdr.dialog.backend", qos: .userInitiated)
     private let stopQueue = DispatchQueue(label: "herdr.dialog.stop", qos: .userInitiated)
+    // 发送、回答、切换模型这类「动作」单独排队：排在慢的远程读取后面会让人等，占住读取队列又会把界面卡住。
+    private let actionQueue = DispatchQueue(label: "herdr.dialog.action", qos: .userInitiated)
     private let defaults = UserDefaults(suiteName: "dev.fanchao.herdrfloat.prefs")
 
     private var panel: DialogPanel!
@@ -492,7 +494,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
 
     private func handleSlashCommand(terminal: String, command: String) {
         guard !terminal.isEmpty, !command.isEmpty else { return }
-        workQueue.async { [weak self] in
+        actionQueue.async { [weak self] in
             guard let self = self else { return }
             _ = runProcess(self.backend.hc, ["send", terminal, command], timeout: 15)
             DispatchQueue.main.async {
@@ -515,7 +517,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
 
     private func handleSend(id: Int, terminal: String, text: String) {
         guard !terminal.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        workQueue.async { [weak self] in
+        actionQueue.async { [weak self] in
             guard let self = self else { return }
             // hc send 会等终端里未完成的草稿最多 60 秒；这里给 70 秒，避免比它先超时误报失败。
             let result = runProcess(self.backend.hc, ["send", terminal, text], timeout: 70)
@@ -549,7 +551,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             evaluate("if (window.onAnswerResult) window.onAnswerResult(\(json));")
             return
         }
-        workQueue.async { [weak self] in
+        actionQueue.async { [weak self] in
             guard let self = self else { return }
             let built = Logic.answerSteps(terminal: terminal, answers: answers, questions: questions, cancel: cancel)
             var ok = built.error == nil
@@ -588,7 +590,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         case "newSpace":
             let machine = body["machine"] as? String ?? ""
             let herdrApp = backend.herdrApp
-            workQueue.async {
+            actionQueue.async {
                 var args = ["do", "space.new"]
                 if !machine.isEmpty { args += ["--machine", machine] }
                 _ = runProcess(herdrApp, args, timeout: 8)
@@ -628,7 +630,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 lastChatJSON = nil
                 pushState()
                 let herdrApp = backend.herdrApp
-                workQueue.async {
+                actionQueue.async {
                     _ = runProcess(herdrApp, ["do", "space.select", "--id", id], timeout: 8)
                 }
                 requestChat()
@@ -665,7 +667,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let spaceId = space.id
             let folder = space.folder ?? ""
             let herdrApp = backend.herdrApp
-            workQueue.async { [weak self] in
+            actionQueue.async { [weak self] in
                 guard let self = self else { return }
                 var argv: [String] = ["pi"]
                 if !model.isEmpty {

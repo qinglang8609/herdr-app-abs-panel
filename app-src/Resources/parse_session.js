@@ -226,6 +226,7 @@ for (const entry of visible) {
     if (total > 0) contextTokens = total;
   }
 
+  if (role === "assistant") calls.length = 0; // 只留最后一条助手消息里的提问
   const texts = [];
   const blocks = [];
   const content = message.content;
@@ -338,7 +339,11 @@ if (before) {
   hasEarlier = truncatedHead || start > 0;
   windowMessages = messages.slice(start);
 }
-const questionnaires = before ? [] : calls.filter((call) => !answered.has(call.toolCallId));
+// 只有最后一条消息是助手消息、而且没被中断时，它里面的提问才算没回答（被 Esc 取消的那轮不会再有结果）。
+const tailEntry = visible[visible.length - 1];
+const tailMessage = tailEntry && tailEntry.type === "message" ? tailEntry.message || {} : {};
+const awaiting = !before && tailMessage.role === "assistant" && tailMessage.stopReason !== "aborted" && tailMessage.stopReason !== "error";
+const questionnaires = awaiting ? calls.filter((call) => !answered.has(call.toolCallId)) : [];
 process.stdout.write(JSON.stringify({
   messages: windowMessages,
   questionnaires,

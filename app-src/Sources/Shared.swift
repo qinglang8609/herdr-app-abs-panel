@@ -28,11 +28,21 @@ func runProcess(_ executable: String, _ arguments: [String], timeout: TimeInterv
     } catch {
         return (-1, Data(), Data(error.localizedDescription.utf8))
     }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-        if process.isRunning { process.terminate() }
+    // 两路输出同时读：先读完一路再读另一路时，对方把另一路写满管道就会互相等到超时。
+    var out = Data()
+    var err = Data()
+    let group = DispatchGroup()
+    group.enter()
+    DispatchQueue.global().async { out = outPipe.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+    group.enter()
+    DispatchQueue.global().async { err = errPipe.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+    if group.wait(timeout: .now() + timeout) == .timedOut {
+        process.terminate()
+        if group.wait(timeout: .now() + 2) == .timedOut, process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+        }
+        _ = group.wait(timeout: .now() + 2)
     }
-    let out = outPipe.fileHandleForReading.readDataToEndOfFile()
-    let err = errPipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     return (process.terminationStatus, out, err)
 }

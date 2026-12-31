@@ -38,6 +38,14 @@ sh install.sh
 
 没这个文件时 `install.sh` 会生成模板；已有的不动。
 
+## 浮动窗口的实时显示
+
+HerdrFloat 靠 pi 扩展 `pi-ext/herdr-stream` 实时显示思考过程和工具调用。`install.sh` 会把它装到 `~/.pi/agent/extensions/herdr-stream/`，装完重启 pi 才生效。远程机器上的 pi 也要各装一份：
+
+```sh
+hc exec -i --on <机器> 'mkdir -p ~/.pi/agent/extensions/herdr-stream && cat > ~/.pi/agent/extensions/herdr-stream/index.ts' < pi-ext/herdr-stream/index.ts
+```
+
 ## 界面
 
 ```

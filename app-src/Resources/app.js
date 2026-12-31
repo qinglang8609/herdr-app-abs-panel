@@ -2561,19 +2561,20 @@
       const liveThinkClean = liveBlocks.filter((b) => b && b.type === 'thinking').map((b) => String(b.text || '')).join('').replace(/^…/, '');
       const liveThinkTail = liveThinkClean.length >= 24 ? liveThinkClean.slice(-120) : '';
       const liveTextClean = liveBlocks.filter((b) => b && b.type === 'text').map((b) => String(b.text || '')).join('').replace(/^…/, '');
-      const liveTextTail = liveTextClean.length >= 12 ? liveTextClean.slice(-80) : '';
       let matchIndex = -1;
+      const liveTs = Number(visibleLive.ts) || 0;
       for (let i = messages.length - 1; i >= 0; i -= 1) {
         const m = messages[i];
         if (!m || m.role !== 'assistant') continue;
-        const same = (m.blocks || []).some((b) => {
-          if (!b) return false;
-          if (b.type === 'tool' && b.tool && liveToolIds.size && liveToolIds.has(b.tool.id)) return true;
-          if (b.type === 'thinking' && liveThinkTail) return String(b.text || '').includes(liveThinkTail);
-          if (b.type === 'text' && liveTextTail) return String(b.text || '').includes(liveTextTail);
-          return false;
-        });
-        if (same) { matchIndex = i; break; }
+        // 能和实时消息对上的只会是它自己落盘的那一条，落盘时间不会早于实时消息开始；
+        // 更早的回复即使开头相同也不能动，否则会被顶掉。
+        if (liveTs && Number(m.ts) && Number(m.ts) < liveTs - 5000) continue;
+        const blocks = m.blocks || [];
+        const sameTool = liveToolIds.size > 0 && blocks.some((b) => b && b.type === 'tool' && b.tool && liveToolIds.has(b.tool.id));
+        const sameThinking = Boolean(liveThinkTail) && blocks.some((b) => b && b.type === 'thinking' && String(b.text || '').includes(liveThinkTail));
+        const joinedText = blocks.filter((b) => b && b.type === 'text').map((b) => String(b.text || '')).join('');
+        const sameText = liveTextClean.length >= 12 && joinedText.startsWith(liveTextClean);
+        if (sameTool || sameThinking || sameText) { matchIndex = i; break; }
       }
       if (matchIndex >= 0) {
         messages[matchIndex] = visibleLive;
@@ -2873,9 +2874,16 @@
     const list = pendingsFor(pending.spaceId);
     const item = list.find((entry) => entry.id === pending.id);
     if (result.ok) {
-      if (item) item.state = 'queued';
-      const current = chat && chat.spaceId === pending.spaceId ? chat.messages : [];
-      reconcilePending(pending.spaceId, current);
+      if (/^\s*\//.test(pending.text)) {
+        // 斜杠命令不会作为用户消息写进会话，没法靠「看到它落盘」来清除，发送成功就直接移除。
+        const rest = list.filter((entry) => entry.id !== pending.id);
+        if (rest.length) pendingBySpace.set(pending.spaceId, rest);
+        else pendingBySpace.delete(pending.spaceId);
+      } else {
+        if (item) item.state = 'queued';
+        const current = chat && chat.spaceId === pending.spaceId ? chat.messages : [];
+        reconcilePending(pending.spaceId, current);
+      }
       composerErrorEl.hidden = true;
       if (state && state.selectedSpaceId === pending.spaceId) pendingScroll = true;
     } else {

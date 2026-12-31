@@ -21,6 +21,13 @@ if [ -d "$SRC/app/HerdrFloat.app" ]; then
   open -g "$HOME/Applications/HerdrFloat.app" >/dev/null 2>&1 || true
 fi
 
+# pi 扩展 herdr-stream：把 pi 的流式事件写到会话文件旁边，浮窗靠它实时显示思考过程。
+# 装完要重启 pi 才生效；远程机器上的 pi 也要各装一份（见 README）。
+if [ -f "$SRC/pi-ext/herdr-stream/index.ts" ]; then
+  mkdir -p "$HOME/.pi/agent/extensions/herdr-stream"
+  cp -f "$SRC/pi-ext/herdr-stream/index.ts" "$HOME/.pi/agent/extensions/herdr-stream/index.ts"
+fi
+
 # abs：整套界面一个模块。复制而不是软链——里面带 svg 图标，
 # image() 读不了软链接（会画成空方块）。
 for m in abs agent2api changes-mine files-mine; do
