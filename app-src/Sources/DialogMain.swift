@@ -90,9 +90,32 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         guard !petRelaunched else { return }
         petRelaunched = true
         let exe = URL(fileURLWithPath: CommandLine.arguments[0])
+        let petExe = exe.deletingLastPathComponent().appendingPathComponent("HerdrFloat")
+        if FileManager.default.isExecutableFile(atPath: petExe.path) {
+            let process = Process()
+            process.executableURL = petExe
+            var environment = ProcessInfo.processInfo.environment
+            environment.removeValue(forKey: "HC_TERMINAL_ID")
+            environment.removeValue(forKey: "HC_SCOPE")
+            process.environment = environment
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                return
+            } catch {}
+        }
+        // 兜底：直接可执行文件启动失败时走 LaunchServices。
         let app = exe.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         guard app.pathExtension == "app", FileManager.default.fileExists(atPath: app.path) else { return }
-        _ = runProcess("/usr/bin/open", ["-g", app.path], timeout: 5)
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = ["-g", app.path]
+        open.standardInput = FileHandle.nullDevice
+        open.standardOutput = FileHandle.nullDevice
+        open.standardError = FileHandle.nullDevice
+        try? open.run()
     }
 
     private func setupMenu() {

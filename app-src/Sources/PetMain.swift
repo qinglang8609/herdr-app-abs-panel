@@ -137,15 +137,32 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
     private var handledResetAt: Double = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        guard backend.loadFloatingVisible() else {
-            NSApp.terminate(nil)
-            return
-        }
+        let initiallyVisible = backend.loadFloatingVisible()
         handledResetAt = max(UserDefaults.standard.double(forKey: "herdrfloatResetAt"),
                              defaults?.double(forKey: "herdrfloatResetAt") ?? 0)
         setupMenu()
+        floatingVisible = initiallyVisible
         setupPanel()
         observeHerdrQuit()
+        if !initiallyVisible {
+            // Herdr 启动时刚 setShared("herdrfloat.visible", true)，shared.json 写入可能比拉起桌宠慢一拍；
+            // 先隐藏等状态轮询拿到最新值，宽限 2.5 秒仍为隐藏才退出，避免启动时误自杀。
+            panel.orderOut(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self = self else { return }
+                if self.backend.loadFloatingVisible() {
+                    if !self.floatingVisible {
+                        self.floatingVisible = true
+                        if !self.dialogOpen {
+                            self.panel.orderFrontRegardless()
+                            self.applyPetState(working: self.petWorking, blocked: self.petBlocked, force: true)
+                        }
+                    }
+                } else if !self.floatingVisible {
+                    self.terminateWithHerdr()
+                }
+            }
+        }
         pollState()
         startTimers()
     }
@@ -422,7 +439,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
                 child.terminationHandler = nil
                 self.dialogProcess = nil
                 self.dialogOpen = false
-                NSApp.terminate(nil)
+                exit(0)
             }
         } catch {
             panel.orderFrontRegardless()
