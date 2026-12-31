@@ -114,23 +114,41 @@ final class Backend {
         if let cached = spaceIconsCache, Date().timeIntervalSince(cached.at) < 5 { return cached.icons }
         var icons: [String: String] = [:]
         let appHome = home.appendingPathComponent(".config/herdr-app")
+        func svgFor(_ value: String) -> String? {
+            let url: URL
+            if value.hasPrefix("material/") {
+                url = appHome.appendingPathComponent("mods/files-mine/icons/" + String(value.dropFirst("material/".count)))
+            } else {
+                url = appHome.appendingPathComponent("mods/abs/icons/" + value + ".svg")
+            }
+            if let svg = try? String(contentsOf: url, encoding: .utf8), !svg.isEmpty { return svg }
+            return nil
+        }
+        var map: [String: String] = [:]
         if let data = try? Data(contentsOf: appHome.appendingPathComponent("shared.json")),
            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let map = root["space.icons"] as? [String: String] {
-            for (id, value) in map {
-                let url: URL
-                if value.hasPrefix("material/") {
-                    url = appHome.appendingPathComponent("mods/files-mine/icons/" + String(value.dropFirst("material/".count)))
-                } else {
-                    url = appHome.appendingPathComponent("mods/abs/icons/" + value + ".svg")
-                }
-                if let svg = try? String(contentsOf: url, encoding: .utf8), !svg.isEmpty {
-                    icons[id] = svg
-                }
-            }
+           let saved = root["space.icons"] as? [String: String] {
+            map = saved
+        }
+        for (id, value) in map {
+            if let svg = svgFor(value) { icons[id] = svg }
         }
         spaceIconsCache = (Date(), icons)
         return icons
+    }
+
+    private func autoSpaceIconSvg(_ id: String) -> String? {
+        let names = ["folder", "folder-open", "folder-tree", "folder-plus", "square-terminal", "terminal",
+                     "code-xml", "file-text", "files", "file-diff", "git-branch", "git-fork", "git-compare",
+                     "git-commit-horizontal", "book-open", "board", "archive", "layers", "list-filter", "log",
+                     "sessions", "index", "square", "square-pen", "clock", "monitor", "server", "laptop",
+                     "circle-check", "pin"]
+        var h: UInt32 = 0
+        for ch in id.unicodeScalars { h = (h &* 31 &+ ch.value) }
+        let name = names[Int(h % UInt32(names.count))]
+        let url = home.appendingPathComponent(".config/herdr-app/mods/abs/icons/" + name + ".svg")
+        if let svg = try? String(contentsOf: url, encoding: .utf8), !svg.isEmpty { return svg }
+        return nil
     }
 
     private func capCache<T>(_ cache: inout [String: T], max: Int) {
@@ -173,7 +191,7 @@ final class Backend {
                 spaces = parsed.spaces.map { sp in
                     SpaceDTO(id: sp.id, name: sp.name, machine: sp.machine, folder: sp.folder, active: sp.active,
                              agents: sp.agents, terminal: sp.terminal, status: sp.status,
-                             iconSvg: icons[sp.id])
+                             iconSvg: icons[sp.id] ?? autoSpaceIconSvg(sp.id))
                 }
                 workingCount = parsed.workingCount
             } catch let err {

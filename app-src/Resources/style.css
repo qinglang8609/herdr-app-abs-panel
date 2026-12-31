@@ -1778,7 +1778,7 @@ body.start-mode .composer {
 .workspace-popover {
   left: 8px;
   width: 202px;
-  max-height: 310px;
+  max-height: min(520px, calc(100vh - 150px));
   z-index: 20;
   transform-origin: 16px 100%;
 }

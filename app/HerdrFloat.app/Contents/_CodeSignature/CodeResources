@@ -290,7 +290,7 @@
 		</data>
 		<key>Resources/style.css</key>
 		<data>
-		EIevlzX9alKX5lOfVFonzKS1Ehc=
+		HqfeF5oGZNnEiIijqmAcwRIP1WE=
 		</data>
 		<key>Resources/ui.html</key>
 		<data>
@@ -303,10 +303,10 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			eP4xU0lzQiPOjteo22eEVVmEKjw=
+			fjDar10gUNUi1rChywKm4Xv1n2I=
 			</data>
 			<key>requirement</key>
-			<string>cdhash H"78fe315349734223ce8ed7a8db67845559842a3c"</string>
+			<string>cdhash H"7e30daaf5d2050d522d6b0a1cb02a6e17bf59f62"</string>
 		</dict>
 		<key>Resources/app.js</key>
 		<dict>
@@ -809,7 +809,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			P1IRWfYVRdgJuxI6cxqwcWCDL8SPJqXdLcs/CClsEQQ=
+			jBZO1BocPWjU9z0m5mppmwL5RidNivQXss6LiFnyoH0=
 			</data>
 		</dict>
 		<key>Resources/ui.html</key>
