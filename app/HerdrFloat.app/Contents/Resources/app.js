@@ -438,6 +438,8 @@
   const todoCountEl = document.getElementById('todo-count');
   const todoPopover = document.getElementById('todo-popover');
   const todoListEl = document.getElementById('todo-list');
+  const todoProgressEl = document.getElementById('todo-progress');
+  const todoProgressFill = document.getElementById('todo-progress-fill');
   const minimapEl = document.getElementById('minimap');
   const minimapPopover = document.getElementById('minimap-popover');
   const newMsgBtn = document.getElementById('new-msg-btn');
@@ -1402,15 +1404,45 @@
     todoBtn.setAttribute('aria-expanded', 'false');
   }
 
+  const TODO_STATE_LABEL = { doing: '进行中', stuck: '滞留中', discuss: '讨论中', shelved: '搁置', done: '已完成' };
+
+  function todoStats(items) {
+    let total = 0;
+    let done = 0;
+    const walk = (list) => {
+      for (const item of list || []) {
+        if (!item) continue;
+        total += 1;
+        if (item.state === 'done') done += 1;
+        walk(item.children || []);
+      }
+    };
+    walk(items);
+    return { total, done, open: total - done, pct: total ? Math.round((done / total) * 100) : 0 };
+  }
+
+  function todoChildStats(item) {
+    const stats = todoStats(item.children || []);
+    return stats.total ? `${stats.done}/${stats.total}` : '';
+  }
+
   function todoRowEl(item, child) {
-    const wrap = el('div', child ? 'todo-child' : 'todo-row');
+    const state = item.state || 'doing';
+    const wrap = el('div', (child ? 'todo-child' : 'todo-row') + (state === 'done' ? ' todo-done' : ''));
     const line = el('div', 'todo-line');
-    line.appendChild(el('span', 'todo-dot ' + (item.state || 'doing')));
-    line.appendChild(el('span', 'todo-title', item.title || '未命名'));
+    line.appendChild(el('span', 'todo-dot ' + state));
+    const titleWrap = el('span', 'todo-title-wrap');
+    titleWrap.appendChild(el('span', 'todo-title', item.title || '未命名'));
+    if (state !== 'doing') titleWrap.appendChild(el('span', 'todo-state ' + state, TODO_STATE_LABEL[state] || state));
+    line.appendChild(titleWrap);
+    if (!child) {
+      const kidText = todoChildStats(item);
+      if (kidText) line.appendChild(el('span', 'todo-kid-count', kidText));
+    }
     wrap.appendChild(line);
     if (item.note) wrap.appendChild(el('div', 'todo-note', item.note));
     for (const kid of item.children || []) {
-      if (kid && kid.state !== 'done') wrap.appendChild(todoRowEl(kid, true));
+      if (kid) wrap.appendChild(todoRowEl(kid, true));
     }
     return wrap;
   }
@@ -1419,19 +1451,36 @@
     const c = currentChatObj();
     todoListEl.textContent = '';
     if (!c) {
+      if (todoProgressEl) todoProgressEl.textContent = '';
+      if (todoProgressFill) todoProgressFill.style.width = '0%';
       todoListEl.appendChild(el('div', 'meta-empty', '还没有对话'));
       return;
     }
     const items = (c.todo && c.todo.items) || [];
+    const stats = todoStats(items);
+    if (todoProgressEl) {
+      todoProgressEl.textContent = stats.total ? `已完成 ${stats.done}/${stats.total} · ${stats.pct}%` : '';
+    }
+    if (todoProgressFill) {
+      todoProgressFill.style.width = (stats.total ? stats.pct : 0) + '%';
+      todoProgressFill.parentElement.hidden = !stats.total;
+    }
     if (!items.length) {
       todoListEl.appendChild(el('div', 'meta-empty', '这个工作区没有 .brain/todo.md'));
       return;
     }
     const open = items.filter((item) => item.state !== 'done');
-    if (!open.length) todoListEl.appendChild(el('div', 'meta-empty', '没有未完成的待办'));
-    for (const item of open) todoListEl.appendChild(todoRowEl(item, false));
-    const doneCount = items.filter((item) => item.state === 'done').length;
-    if (doneCount) todoListEl.appendChild(el('div', 'todo-done-count', `已完成 ${doneCount} 条`));
+    const done = items.filter((item) => item.state === 'done');
+    if (open.length) {
+      todoListEl.appendChild(el('div', 'todo-section-head', `进行中 ${open.length}`));
+      for (const item of open) todoListEl.appendChild(todoRowEl(item, false));
+    } else {
+      todoListEl.appendChild(el('div', 'todo-empty-open', '没有未完成的待办'));
+    }
+    if (done.length) {
+      todoListEl.appendChild(el('div', 'todo-section-head done', `已完成 ${done.length}`));
+      for (const item of done) todoListEl.appendChild(todoRowEl(item, false));
+    }
   }
 
   function renderTodo() {
@@ -1439,9 +1488,11 @@
     const c = currentChatObj();
     const space = selectedSpace();
     const items = (c && c.todo && c.todo.items) || [];
-    const openCount = items.filter((item) => item.state !== 'done').length;
-    todoCountEl.textContent = openCount ? String(openCount) : '';
-    todoBtn.title = openCount ? `待办（${openCount} 条未完成）` : '待办';
+    const stats = todoStats(items);
+    todoCountEl.textContent = stats.open ? String(stats.open) : '';
+    todoBtn.title = stats.total
+      ? `待办（${stats.open} 项未完成 / 共 ${stats.total} 项）`
+      : '待办';
     todoBtn.disabled = !space || !space.terminal || !c;
     if (todoOpen) renderTodoList();
   }
