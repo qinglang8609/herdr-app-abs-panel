@@ -387,7 +387,6 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         process.arguments = [
             "--anchor-x", "\(panel.frame.maxX)",
             "--anchor-y", "\(panel.frame.minY)",
-            "--parent-pid", "\(ProcessInfo.processInfo.processIdentifier)",
         ]
         var environment = ProcessInfo.processInfo.environment
         environment.removeValue(forKey: "HC_TERMINAL_ID")
@@ -409,6 +408,22 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
             dialogProcess = process
             dialogOpen = true
             panel.orderOut(nil)
+            // 浮窗打开后桌宠退出释放内存；浮窗关闭时由 DialogMain 重新拉起桌宠。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self = self, let child = self.dialogProcess else { return }
+                guard child.isRunning else {
+                    self.dialogProcess = nil
+                    self.dialogOpen = false
+                    if self.floatingVisible { self.panel.orderFrontRegardless() }
+                    return
+                }
+                self.savePetOrigin()
+                self.defaults?.synchronize()
+                child.terminationHandler = nil
+                self.dialogProcess = nil
+                self.dialogOpen = false
+                NSApp.terminate(nil)
+            }
         } catch {
             panel.orderFrontRegardless()
         }

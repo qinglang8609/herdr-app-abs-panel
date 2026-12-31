@@ -303,10 +303,10 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			pP7q5zyEqIus3ElzWp/5CA3j0hA=
+			Vi5ASE9kEy3lg7qh9NJ8ermhUKc=
 			</data>
 			<key>requirement</key>
-			<string>cdhash H"a4feeae73c84a88bacdc49735a9ff9080de3d210"</string>
+			<string>cdhash H"562e40484f64132de583baa1f4d27c7ab9a150a7"</string>
 		</dict>
 		<key>Resources/app.js</key>
 		<dict>

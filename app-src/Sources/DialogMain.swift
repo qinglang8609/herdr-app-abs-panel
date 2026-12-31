@@ -40,6 +40,8 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private var liveShown = false
     private var parentTimer: Timer?
     private var closing = false
+    private var petRelaunched = false
+    private var quittingWithHerdr = false
 
     private var anchorX: CGFloat = 0
     private var anchorY: CGFloat = 0
@@ -53,6 +55,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         parseArguments()
         setupPanel()
         observeParent()
+        observeHerdrQuit()
         pollState()
         startTimers()
     }
@@ -64,6 +67,32 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     func applicationWillTerminate(_ notification: Notification) {
         saveDialogFrame()
         defaults?.synchronize()
+        if !quittingWithHerdr {
+            relaunchPet()
+        }
+    }
+
+    private func observeHerdrQuit() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            if app.bundleIdentifier == "dev.herdr.app" {
+                self?.quittingWithHerdr = true
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    private func relaunchPet() {
+        guard !petRelaunched else { return }
+        petRelaunched = true
+        let exe = URL(fileURLWithPath: CommandLine.arguments[0])
+        let app = exe.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        guard app.pathExtension == "app", FileManager.default.fileExists(atPath: app.path) else { return }
+        _ = runProcess("/usr/bin/open", ["-g", app.path], timeout: 5)
     }
 
     private func setupMenu() {

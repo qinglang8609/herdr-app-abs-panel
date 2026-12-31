@@ -107,6 +107,11 @@ final class Backend {
     private var cwdCache: [String: (at: Date, cwd: String)] = [:]
     private var parserScriptCache: String?
 
+    private func capCache<T>(_ cache: inout [String: T], max: Int) {
+        guard cache.count > max else { return }
+        for key in cache.keys.prefix(cache.count - max) { cache.removeValue(forKey: key) }
+    }
+
     private func remoteParserScript() -> String {
         if let cached = parserScriptCache { return cached }
         if let url = appResourcesURL()?.appendingPathComponent("parse_session.js"),
@@ -344,6 +349,7 @@ final class Backend {
             latest = cached.url
         } else if let found = latestLocalSessionFile(slug: slug) {
             liveSessionPaths[slug] = (Date(), found)
+            capCache(&liveSessionPaths, max: 24)
             latest = found
         } else {
             return nil
@@ -370,6 +376,11 @@ final class Backend {
             }
         }
         liveStreamStates[path] = state
+        if liveStreamStates.count > 8 {
+            for key in Array(liveStreamStates.keys) where key != path && liveStreamStates.count > 8 {
+                liveStreamStates.removeValue(forKey: key)
+            }
+        }
         guard !state.text.isEmpty || !state.thinking.isEmpty || !state.toolOrder.isEmpty else { return nil }
         var blocks: [ChatBlockDTO] = []
         let think = Logic.clip(state.thinking, 3500)
@@ -595,6 +606,10 @@ final class Backend {
             }
             applyLocalMeta(&session, meta: meta)
             localCache[slug] = LocalCacheEntry(stamp: stamp, session: session)
+            if localCache.count > 24 || localLiteCache.count > 24 {
+                localCache.removeAll(keepingCapacity: true)
+                localLiteCache.removeAll(keepingCapacity: true)
+            }
             return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: nil)
         } catch {
             return ChatDTO(spaceId: spaceId, terminal: terminal, status: status, messages: [], questionnaires: [],
@@ -648,6 +663,10 @@ final class Backend {
             ?? PiSessionDTO(messages: [], questionnaires: [])
         remoteCache[cacheId] = RemoteCacheEntry(sig: sig, session: session)
         remoteSigCache[cacheId] = (sig, path)
+        if remoteCache.count > 32 {
+            remoteCache.removeAll(keepingCapacity: true)
+            remoteSigCache.removeAll(keepingCapacity: true)
+        }
         return chatDTO(spaceId: spaceId, terminal: terminal, status: status, session: session, machine: machine)
     }
 }
