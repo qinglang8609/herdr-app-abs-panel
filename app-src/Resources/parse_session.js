@@ -2,7 +2,33 @@ const fs = require("fs");
 const file = process.argv[1];
 const limit = parseInt(process.argv[2] || "10", 10) || 10;
 const before = process.argv[3] || "";
-const lines = fs.readFileSync(file, "utf8").split("\n");
+let lines;
+if (before) {
+  lines = fs.readFileSync(file, "utf8").split("\n");
+} else {
+  // 只读文件尾部（按 1200 行足够覆盖 10 轮），避免远程每次解析几十 MB 的整份会话。
+  let text = "";
+  try {
+    const fd = fs.openSync(file, "r");
+    const size = fs.fstatSync(fd).size;
+    let want = Math.min(size, 1500000);
+    for (;;) {
+      const start = Math.max(0, size - want);
+      const buf = Buffer.alloc(size - start);
+      fs.readSync(fd, buf, 0, buf.length, start);
+      text = buf.toString("utf8");
+      if (start > 0) {
+        const nl = text.indexOf("\n");
+        if (nl >= 0) text = text.slice(nl + 1);
+      }
+      if (start === 0 || text.split("\n").length >= 1200) break;
+      want *= 2;
+      if (want > 64 * 1024 * 1024) break;
+    }
+    fs.closeSync(fd);
+  } catch (_) { text = ""; }
+  lines = text.split("\n");
+}
 
 function clip(text, limit) {
   return text.length > limit ? text.slice(0, limit) + "…" : text;
@@ -48,6 +74,17 @@ function toolDetail(args) {
   } catch (_) {
     return "";
   }
+}
+
+function contentImage(content) {
+  if (!Array.isArray(content)) return null;
+  for (const part of content) {
+    if (part && part.type === "image" && typeof part.data === "string" && part.data.length <= 1600000) {
+      const mime = typeof part.mimeType === "string" ? part.mimeType : "image/png";
+      return `data:${mime};base64,${part.data}`;
+    }
+  }
+  return null;
 }
 
 function contentText(content) {
@@ -126,6 +163,7 @@ for (const entry of visible) {
     results.set(message.toolCallId, {
       state: message.isError ? "error" : "done",
       output: clip(contentText(message.content), 2500),
+      image: contentImage(message.content),
     });
     if (message.toolName === "ask_user_question") answered.add(message.toolCallId);
   }
@@ -219,6 +257,7 @@ for (const entry of visible) {
             state: result ? result.state : "pending",
             detail: toolDetail(args),
             output: result ? result.output : "",
+            image: result ? (result.image || null) : null,
           },
         });
         if (
@@ -272,6 +311,18 @@ function roundWindowStart(list, rounds) {
   }
   return 0;
 }
+// 与本地一致：只保留最近 2 张工具结果图片，避免远程 JSON 过大拖慢刷新。
+let imageBudget = 2;
+for (const msg of [...messages].reverse()) {
+  if (msg.role !== "assistant" || !Array.isArray(msg.blocks)) continue;
+  for (const block of [...msg.blocks].reverse()) {
+    if (block && block.type === "tool" && block.tool && block.tool.image) {
+      if (imageBudget > 0) imageBudget -= 1;
+      else block.tool.image = null;
+    }
+  }
+}
+
 let hasEarlier = false;
 let windowMessages = messages;
 if (before) {

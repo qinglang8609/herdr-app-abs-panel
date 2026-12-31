@@ -1210,7 +1210,7 @@
     }
     if (!liveSmooth.last) liveSmooth.last = now;
     const elapsed = now - liveSmooth.last;
-    if (elapsed < 33) {
+    if (elapsed < 60) {
       liveSmooth.raf = requestAnimationFrame(liveSmoothTick);
       return;
     }
@@ -2257,8 +2257,8 @@
     return chars.length > 48 ? '…' + chars.slice(-48).join('') : collapsed;
   }
 
-  function thinkItemEl(item, active) {
-    const open = itemToggles.has(item.key) ? Boolean(itemToggles.get(item.key)) : Boolean(active);
+  function thinkItemEl(item, active, forceOpen = false) {
+    const open = itemToggles.has(item.key) ? Boolean(itemToggles.get(item.key)) : Boolean(active || forceOpen);
     const head = el('button', 'think-head' + (active ? ' active' : ''));
     const top = el('span', 'tool-row-top');
     top.appendChild(iconEl('think', 'item-mark think-mark'));
@@ -2269,7 +2269,7 @@
       // 正文展开时摘录留位但不显示（与 PI-Desktop 一致），避免和正文重复、也避免宽度跳动。
       head.appendChild(el('span', 'tool-row-desc' + (open ? ' is-unpainted' : ''), excerpt));
     }
-    const body = el('div', 'think-body bubble');
+    const body = el('div', 'think-body bubble' + (forceOpen ? ' live-body' : ''));
     const cacheKey = 'md:' + item.key;
     if (!active) markdownBlockCache.delete(cacheKey);
     return toggleableItem(item.key, head, body, top, () => {
@@ -2303,13 +2303,20 @@
       }
       const outSection = el('div', 'detail-section');
       outSection.appendChild(el('div', 'detail-title', state === 'error' ? '输出（出错）' : '输出'));
+      if (call.image) {
+        const img = el('img', 'detail-image');
+        img.src = call.image;
+        img.alt = '读取的图片';
+        img.loading = 'lazy';
+        outSection.appendChild(img);
+      }
       if (call.output) {
         const pre = el('pre', 'detail-pre' + (state === 'error' ? ' error' : ''), call.output);
         if (running) pre.dataset.follow = '1';
         outSection.appendChild(pre);
       } else outSection.appendChild(el('div', 'item-empty', running ? '运行中…' : '没有输出'));
       body.appendChild(outSection);
-    });
+    }, Boolean(call.image));
   }
 
   // PI-Desktop 的做法：连续的多个工具调用收成一行「执行了命令并搜索了代码」，点开才是逐条命令。
@@ -2436,8 +2443,13 @@
       while (index < parts.length) {
         const part = parts[index];
         if (part.type === 'thinking') {
-          const thinkNode = thinkItemEl(part, running && part === lastPart);
+          const liveOpen = running && Boolean(part.live);
+          const thinkNode = thinkItemEl(part, running && part === lastPart, liveOpen);
           body.appendChild(markEnter(thinkNode, part.key, true));
+          if (liveOpen) {
+            const liveBody = thinkNode.querySelector('.live-body');
+            if (liveBody) requestAnimationFrame(() => { liveBody.scrollTop = liveBody.scrollHeight; });
+          }
           index += 1;
           continue;
         }
@@ -2625,7 +2637,7 @@
             entries.push(group);
           }
           if (block.type === 'thinking') {
-            group.parts.push({ type: 'thinking', key: `think:${msgKey}:${bi}`, text: block.text });
+            group.parts.push({ type: 'thinking', key: `think:${msgKey}:${bi}`, text: block.text, live: isLiveMessage });
           } else {
             group.parts.push({ type: 'tool', call: block.tool });
           }

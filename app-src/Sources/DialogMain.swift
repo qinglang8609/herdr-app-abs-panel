@@ -36,6 +36,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private var chatTimer: Timer?
     private var liveTimer: Timer?
     private var liveBusy = false
+    private var lastRemoteLivePoll = Date.distantPast
     private var lastLiveJSON: String?
     private var liveShown = false
     private var parentTimer: Timer?
@@ -283,7 +284,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         RunLoop.main.add(chat, forMode: .common)
         chatTimer = chat
 
-        let live = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+        let live = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             self?.pollLiveStream()
         }
         RunLoop.main.add(live, forMode: .common)
@@ -295,17 +296,27 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         guard let space = selectedSpace() else { return }
         let local = (space.machine ?? "").isEmpty
         let working = space.status == "working"
-        guard local, working, let terminal = space.terminal, !terminal.isEmpty else {
+        guard working, let terminal = space.terminal, !terminal.isEmpty else {
             pushLive(nil)
             return
+        }
+        if !local {
+            if chatBusy || Date().timeIntervalSince(lastRemoteLivePoll) < 0.8 { return }
+            lastRemoteLivePoll = Date()
         }
         if liveBusy { return }
         liveBusy = true
         let spaceId = space.id
-        let cwd = lastState?.cwds[terminal] ?? ""
+        let machine = space.machine ?? ""
+        let cwd = lastState?.cwds[terminal] ?? (space.folder ?? "")
         workQueue.async { [weak self] in
             guard let self = self else { return }
-            let message = cwd.isEmpty ? nil : self.backend.loadLiveStream(terminal: terminal, cwd: cwd)
+            let message: ChatMessageDTO?
+            if local {
+                message = cwd.isEmpty ? nil : self.backend.loadLiveStream(terminal: terminal, cwd: cwd)
+            } else {
+                message = self.backend.loadRemoteLiveStream(cwd: cwd, machine: machine)
+            }
             DispatchQueue.main.async {
                 self.liveBusy = false
                 guard self.selectedSpaceId == spaceId else { return }

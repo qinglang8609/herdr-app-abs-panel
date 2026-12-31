@@ -6,11 +6,11 @@
 	<dict>
 		<key>Resources/app.js</key>
 		<data>
-		GJwUVjkpoPGG+C0TPCsB7VatzbQ=
+		0L00ue3povVrUorsHsnaOgTmszs=
 		</data>
 		<key>Resources/parse_session.js</key>
 		<data>
-		xTQFRGAnF2f6V49Qxyd9coQ9sLQ=
+		Hs1MMxL4y1RNoNJ2us/CWWvhcdw=
 		</data>
 		<key>Resources/pet/blink.png</key>
 		<data>
@@ -290,7 +290,7 @@
 		</data>
 		<key>Resources/style.css</key>
 		<data>
-		HqfeF5oGZNnEiIijqmAcwRIP1WE=
+		MQGg7tvoWbue4o9gBgrX4wFL+Tc=
 		</data>
 		<key>Resources/ui.html</key>
 		<data>
@@ -303,23 +303,23 @@
 		<dict>
 			<key>cdhash</key>
 			<data>
-			fjDar10gUNUi1rChywKm4Xv1n2I=
+			DHyb4qNo4ZNdXSFg2uhZPYu0XyI=
 			</data>
 			<key>requirement</key>
-			<string>cdhash H"7e30daaf5d2050d522d6b0a1cb02a6e17bf59f62"</string>
+			<string>cdhash H"0c7c9be2a368e1935d5d2160dae8593d8bb45f22"</string>
 		</dict>
 		<key>Resources/app.js</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			6OfJUgtLdzSIef9HOu3d8jejRRPFXRb/RFhgJNVZizg=
+			3/cjtubWUKEdSIvzWnnTEvyzDV+YwOXG4ZQLsOrATCs=
 			</data>
 		</dict>
 		<key>Resources/parse_session.js</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			Sl8gYKF+lX9opY3h/ge8Cq8hG1pFz8HuBHXu7GNc/F0=
+			/CSTkQltlCfvRi2jEuhI8MdCqLWSYF1Ywekx0AUnJrU=
 			</data>
 		</dict>
 		<key>Resources/pet/blink.png</key>
@@ -809,7 +809,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			jBZO1BocPWjU9z0m5mppmwL5RidNivQXss6LiFnyoH0=
+			OtqXfWF0ITy/Y+egSunoDTClcZMaEWP0XsFbETpJyQs=
 			</data>
 		</dict>
 		<key>Resources/ui.html</key>

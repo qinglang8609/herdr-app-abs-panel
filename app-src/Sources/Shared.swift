@@ -377,19 +377,19 @@ final class Backend {
                 let name = obj["name"] as? String ?? "tool"
                 let args = obj["args"] as? [String: Any]
                 let tool = ToolCallDTO(id: id, name: name, summary: Logic.toolSummary(args),
-                                       state: "pending", detail: Logic.toolDetail(args), output: "")
+                                       state: "pending", detail: Logic.toolDetail(args), output: "", image: nil)
                 if !state.toolOrder.contains(id) { state.toolOrder.append(id) }
                 state.tools[id] = tool
             } else if phase == "end", let cur = state.tools[id] {
                 let err = (obj["err"] as? Bool) ?? false
                 state.tools[id] = ToolCallDTO(id: cur.id, name: cur.name, summary: cur.summary,
-                                              state: err ? "error" : "done", detail: cur.detail, output: cur.output)
+                                              state: err ? "error" : "done", detail: cur.detail, output: cur.output, image: cur.image)
             }
         case "tool_out":
             let id = obj["id"] as? String ?? ""
             if let cur = state.tools[id], let out = obj["out"] as? String {
                 state.tools[id] = ToolCallDTO(id: cur.id, name: cur.name, summary: cur.summary,
-                                              state: cur.state, detail: cur.detail, output: Logic.clip(out, 2500))
+                                              state: cur.state, detail: cur.detail, output: Logic.clip(out, 2500), image: cur.image)
             }
         case "agent":
             if (obj["ph"] as? String) == "settled" {
@@ -422,6 +422,69 @@ final class Backend {
             return base + UInt64(data.distance(from: data.startIndex, to: nl) + 1)
         }
         return base
+    }
+
+    private var remoteLiveStates: [String: (path: String, offset: UInt64, state: LiveStreamState)] = [:]
+
+    // 远程工作区实时流：与本地同样读 <session>.live，按字节偏移增量拉取，只拉新事件。
+    func loadRemoteLiveStream(cwd: String, machine: String) -> ChatMessageDTO? {
+        guard !cwd.isEmpty, !machine.isEmpty else { return nil }
+        let key = "\(machine)|\(cwd)"
+        let prev = remoteLiveStates[key]
+        let offset = prev?.offset ?? 0
+        let slug = Logic.piSlug(forCwd: cwd)
+        let command = "d=\"$HOME/.pi/agent/sessions/\"\(shellQuote(slug)); "
+            + "f=$(ls -t \"$d\"/*.jsonl 2>/dev/null | head -1); [ -z \"$f\" ] && exit 0; "
+            + "l=\"$f.live\"; [ -f \"$l\" ] || exit 0; "
+            + "s=$(stat -c %s \"$l\" 2>/dev/null || stat -f %z \"$l\" 2>/dev/null); [ -z \"$s\" ] && exit 0; "
+            + "off=\(offset); st=$off; "
+            + "if [ \"$s\" -lt \"$off\" ]; then st=0; fi; "
+            + "if [ \"$off\" -eq 0 ] && [ \"$s\" -gt 262144 ]; then st=$((s-262144)); fi; "
+            + "echo \"LIVE $st $s $f\"; tail -c +$((st+1)) \"$l\""
+        let result = runProcess(hc, ["exec", "--on", machine, command], timeout: 8)
+        if result.code != 0 { return nil }
+        let out = result.out
+        guard let nl = out.firstIndex(of: 0x0A) else { return nil }
+        let header = String(decoding: out[out.startIndex..<nl], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard header.hasPrefix("LIVE ") else { return nil }
+        let fields = header.split(separator: " ")
+        guard fields.count >= 4, let start = UInt64(fields[1]), let size = UInt64(fields[2]) else { return nil }
+        let path = fields[3...].joined(separator: " ")
+        let payload = out[out.index(after: nl)...]
+        var state = prev?.state ?? LiveStreamState()
+        if let prev = prev, (size < prev.offset || prev.path != path) { state = LiveStreamState() }
+        var effectiveStart = start
+        var data = Data(payload)
+        if start > 0 && offset == 0 {
+            if let firstNL = data.firstIndex(of: 0x0A) {
+                let skip = data.distance(from: data.startIndex, to: firstNL) + 1
+                data = data.subdata(in: data.index(after: firstNL)..<data.endIndex)
+                effectiveStart = start + UInt64(skip)
+            }
+        }
+        var newOffset = effectiveStart
+        if let lastNL = data.lastIndex(of: 0x0A) {
+            let complete = data.subdata(in: data.startIndex..<data.index(after: lastNL))
+            newOffset = effectiveStart + UInt64(complete.count)
+            for line in complete.split(separator: UInt8(ascii: "\n")) where !line.isEmpty {
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+                applyStreamEvent(obj, to: &state)
+            }
+        }
+        if state.startedAt == 0, newOffset > 0 { state.startedAt = Int(Date().timeIntervalSince1970 * 1000) }
+        state.offset = newOffset
+        remoteLiveStates[key] = (path, newOffset, state)
+        if remoteLiveStates.count > 8 { remoteLiveStates.removeAll(keepingCapacity: true) }
+        guard !state.text.isEmpty || !state.thinking.isEmpty || !state.toolOrder.isEmpty else { return nil }
+        var blocks: [ChatBlockDTO] = []
+        let think = Logic.clipTail(state.thinking, 3500)
+        if !think.isEmpty { blocks.append(ChatBlockDTO(type: "thinking", text: think, tool: nil)) }
+        let text = Logic.clipTail(state.text, 12000)
+        if !text.isEmpty { blocks.append(ChatBlockDTO(type: "text", text: text, tool: nil)) }
+        for id in state.toolOrder { if let tool = state.tools[id] { blocks.append(ChatBlockDTO(type: "tool", text: nil, tool: tool)) } }
+        guard !blocks.isEmpty else { return nil }
+        return ChatMessageDTO(id: "live-stream", role: "assistant", text: text, blocks: blocks,
+                              ts: state.startedAt > 0 ? state.startedAt : Int(Date().timeIntervalSince1970 * 1000), kind: nil)
     }
 
     func loadLiveStream(terminal: String, cwd: String) -> ChatMessageDTO? {

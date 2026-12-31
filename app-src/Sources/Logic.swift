@@ -35,6 +35,7 @@ struct ToolCallDTO: Codable, Equatable {
     let state: String
     let detail: String
     let output: String
+    let image: String?
 }
 
 struct ChatBlockDTO: Codable, Equatable {
@@ -173,6 +174,7 @@ struct PiEntryLite {
     var toolName: String?
     var isError: Bool = false
     var output: String = ""
+    var image: String? = nil
     var summary: String = ""
     var firstKeptEntryId: String?
     var model: String?
@@ -439,6 +441,17 @@ enum Logic {
         return Int((date?.timeIntervalSince1970 ?? 0) * 1000)
     }
 
+    // 工具结果里的图片（pi 读图结果带 image 块）：转成 data URL 供浮动窗直接展示。
+    static func imageDataURL(_ content: Any?, maxChars: Int = 1_600_000) -> String? {
+        guard let parts = content as? [[String: Any]] else { return nil }
+        for part in parts where (part["type"] as? String) == "image" {
+            guard let data = part["data"] as? String, !data.isEmpty, data.count <= maxChars else { continue }
+            let mime = part["mimeType"] as? String ?? "image/png"
+            return "data:\(mime);base64,\(data)"
+        }
+        return nil
+    }
+
     // 把一行会话 JSON 压成轻量条目（大文本当场截断），供增量解析复用。
     static func parsePiEntry(_ obj: [String: Any]) -> PiEntryLite? {
         let type = obj["type"] as? String ?? ""
@@ -469,6 +482,7 @@ enum Logic {
                 e.toolName = message["toolName"] as? String
                 e.isError = (message["isError"] as? Bool) ?? false
                 e.output = clip(contentText(message["content"]), 2500)
+                e.image = imageDataURL(message["content"])
             } else if role == "user" || role == "assistant" {
                 if role == "assistant" {
                     let stop = message["stopReason"] as? String ?? ""
@@ -510,7 +524,7 @@ enum Logic {
                                                    summary: toolSummary(arguments),
                                                    state: "pending",
                                                    detail: toolDetail(arguments),
-                                                   output: "")
+                                                   output: "", image: nil)
                             blocks.append(ChatBlockDTO(type: "tool", text: nil, tool: tool))
                             if name == "ask_user_question",
                                let toolCallId = part["id"] as? String,
@@ -614,11 +628,11 @@ enum Logic {
             }
             visible = [compaction] + kept + Array(path[(idx + 1)...])
         }
-        var results: [String: (state: String, output: String)] = [:]
+        var results: [String: (state: String, output: String, image: String?)] = [:]
         var answered = Set<String>()
         for entry in visible where entry.type == "message" && entry.role == "toolResult" {
             if let id = entry.toolCallId {
-                results[id] = (entry.isError ? "error" : "done", entry.output)
+                results[id] = (entry.isError ? "error" : "done", entry.output, entry.image)
                 if entry.toolName == "ask_user_question" { answered.insert(id) }
             }
         }
@@ -669,7 +683,8 @@ enum Logic {
                         let resolved = ToolCallDTO(id: tool.id, name: tool.name, summary: tool.summary,
                                                    state: result?.state ?? "pending",
                                                    detail: tool.detail,
-                                                   output: result?.output ?? "")
+                                                   output: result?.output ?? "",
+                                                   image: result?.image)
                         blocks.append(ChatBlockDTO(type: "tool", text: nil, tool: resolved))
                     } else {
                         blocks.append(block)
@@ -699,8 +714,35 @@ enum Logic {
             hasEarlier = truncatedHead || start > 0
             messages = Array(messages[start...])
         }
+        // 只保留最近 2 张工具结果图片，避免 10 轮里多张 base64 把每次刷新撑到数 MB。
+        var imageBudget = 2
+        var trimmed: [ChatMessageDTO] = []
+        for msg in messages.reversed() {
+            if msg.role != "assistant" || msg.blocks.isEmpty { trimmed.append(msg); continue }
+            var changed = false
+            var blocks: [ChatBlockDTO] = []
+            for block in msg.blocks.reversed() {
+                if block.type == "tool", let tool = block.tool, tool.image != nil {
+                    if imageBudget > 0 {
+                        imageBudget -= 1
+                        blocks.append(block)
+                    } else {
+                        changed = true
+                        let stripped = ToolCallDTO(id: tool.id, name: tool.name, summary: tool.summary,
+                                                   state: tool.state, detail: tool.detail,
+                                                   output: tool.output, image: nil)
+                        blocks.append(ChatBlockDTO(type: "tool", text: block.text, tool: stripped))
+                    }
+                } else { blocks.append(block) }
+            }
+            if changed {
+                trimmed.append(ChatMessageDTO(id: msg.id, role: msg.role, text: msg.text,
+                                              blocks: blocks.reversed(), ts: msg.ts, kind: msg.kind))
+            } else { trimmed.append(msg) }
+        }
+        let finalMessages = Array(trimmed.reversed())
         let pending = before == nil ? calls.filter { !answered.contains($0.toolCallId) } : []
-        return PiSessionDTO(messages: messages, questionnaires: pending,
+        return PiSessionDTO(messages: finalMessages, questionnaires: pending,
                             model: currentModel, modelProvider: currentProvider,
                             thinking: currentThinking, hasEarlier: hasEarlier,
                             contextTokens: contextTokens)

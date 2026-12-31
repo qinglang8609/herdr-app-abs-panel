@@ -1038,6 +1038,14 @@ body.start-mode .composer {
   color: var(--muted);
 }
 
+/* 实时思考：限高并自动滚到最新，标题「思考中…」留在视野内。 */
+.think-body.live-body {
+  max-height: 190px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
 .bubble.prose-bubble {
   max-width: 100%;
   padding: 3px 2px;
@@ -1232,6 +1240,16 @@ body.start-mode .composer {
   color: var(--dim);
   font-size: var(--text-tiny);
   letter-spacing: 0.04em;
+}
+
+.detail-image {
+  display: block;
+  max-width: 100%;
+  max-height: 300px;
+  margin: 2px 0 6px;
+  border-radius: var(--radius-row);
+  object-fit: contain;
+  background: var(--bg);
 }
 
 .detail-pre {
