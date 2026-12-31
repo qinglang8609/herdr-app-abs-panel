@@ -1907,6 +1907,66 @@
     return { label: raw, past: `调用了 ${raw}`, icon: 'tool' };
   }
 
+  const ACTIVITY_BUCKET_ORDER = ['thinking', 'search', 'read', 'list', 'write', 'edit', 'run', 'fetch', 'ask', 'use'];
+  const ACTIVITY_BUCKET_LABELS = {
+    thinking: '进行了思考',
+    search: '搜索',
+    read: '读取文件',
+    list: '列出文件',
+    write: '写入文件',
+    edit: '编辑文件',
+    run: '执行命令',
+    fetch: '联网获取',
+    ask: '询问',
+    use: '调用工具',
+  };
+
+  function toolBucket(name) {
+    const n = String(name || '').toLowerCase();
+    const has = (words) => words.some((word) => n.includes(word));
+    if (has(['question', 'ask'])) return 'ask';
+    if (has(['search', 'grep', 'find'])) return 'search';
+    if (has(['read'])) return 'read';
+    if (has(['list', 'glob', 'ls'])) return 'list';
+    if (has(['write', 'create'])) return 'write';
+    if (has(['edit', 'patch'])) return 'edit';
+    if (has(['bash', 'exec', 'shell', 'terminal', 'run'])) return 'run';
+    if (has(['fetch', 'browse', 'http', 'web'])) return 'fetch';
+    return 'use';
+  }
+
+  function activitySummary(parts) {
+    const counts = new Map();
+    let tools = 0;
+    let thinking = 0;
+    for (const part of parts || []) {
+      if (!part) continue;
+      if (part.type === 'thinking') {
+        thinking += 1;
+        counts.set('thinking', (counts.get('thinking') || 0) + 1);
+      } else if (part.type === 'tool' && part.call) {
+        tools += 1;
+        const bucket = toolBucket(part.call.name);
+        counts.set(bucket, (counts.get(bucket) || 0) + 1);
+      }
+    }
+    const rank = (id) => {
+      const index = ACTIVITY_BUCKET_ORDER.indexOf(id);
+      return index < 0 ? 99 : index;
+    };
+    const present = [...counts.entries()].map(([id, count]) => ({ id, count }));
+    present.sort((a, b) => b.count - a.count || rank(a.id) - rank(b.id));
+    const hidden = Math.max(0, present.length - 3);
+    const named = present.slice(0, 3).sort((a, b) => rank(a.id) - rank(b.id));
+    const words = named.map((b) => ACTIVITY_BUCKET_LABELS[b.id] || ACTIVITY_BUCKET_LABELS.use);
+    let phrase = '';
+    if (words.length === 1) phrase = words[0];
+    else if (words.length === 2) phrase = `${words[0]}并${words[1]}`;
+    else if (words.length === 3) phrase = hidden > 0 ? `${words[0]}、${words[1]}、${words[2]}等` : `${words[0]}、${words[1]}并${words[2]}`;
+    const ops = tools > 0 ? `${tools} 次操作` : (thinking > 0 ? `${thinking} 段` : '');
+    return { phrase, ops };
+  }
+
   function joinPast(phrases) {
     if (!phrases.length) return '';
     if (phrases.length === 1) return phrases[0];
@@ -2126,6 +2186,9 @@
       if (running && startTs) dur.dataset.start = String(startTs);
       head.appendChild(dur);
     }
+    const summary = activitySummary(parts);
+    const summaryText = [summary.phrase, summary.ops].filter(Boolean).join(' · ');
+    if (summaryText) head.appendChild(el('span', 'process-summary', summaryText));
     head.appendChild(el('span', 'process-caret', '›'));
     const body = el('div', 'process-body');
     body.hidden = !open;

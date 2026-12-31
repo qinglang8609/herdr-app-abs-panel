@@ -819,6 +819,7 @@ body.start-mode .composer {
   align-items: center;
   gap: 5px;
   align-self: flex-start;
+  width: 100%;
   max-width: 100%;
   padding: 2px 6px 2px 2px;
   border: 0;
@@ -872,6 +873,17 @@ body.start-mode .composer {
 
 .process-label {
   flex: none;
+}
+
+.process-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+  font-size: var(--text-small);
+  line-height: 1.5;
 }
 
 .process-caret {
