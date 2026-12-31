@@ -476,7 +476,15 @@ export default class Spaces extends View {
   }
 
   async saveAck(map) {
-    try { await writeTextFile(this.ackPath(), JSON.stringify(map), null); } catch (_) {}
+    const text = JSON.stringify(map);
+    // writeTextFile 要求 expected 与当前内容一致；文件可能刚被浮动窗改过，重读再试一次。
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const old = await readTextFile(this.ackPath()).catch(() => null);
+        await writeTextFile(this.ackPath(), text, old);
+        return;
+      } catch (_) {}
+    }
   }
 
   // 点开工作区/agent 时清蓝圈，并写入与浮动窗共享的已读记录；两边轮询同一文件保持一致。
