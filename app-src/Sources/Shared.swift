@@ -347,6 +347,29 @@ final class Backend {
         }
     }
 
+    // 旧版扩展可能把 .live 一直追加到数 MB；新打开时只从最后一条 msg_start 开始读，避免卡住实时显示。
+    private func initialLiveOffset(path: String, size: UInt64) -> UInt64 {
+        let tailBytes: UInt64 = 262_144
+        guard size > tailBytes,
+              let fh = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return 0 }
+        defer { try? fh.close() }
+        let base = size - tailBytes
+        try? fh.seek(toOffset: base)
+        let data = fh.readDataToEndOfFile()
+        let marker = Data("\"t\":\"msg_start\"".utf8)
+        if let range = data.range(of: marker, options: .backwards) {
+            let before = data.subdata(in: data.startIndex..<range.lowerBound)
+            if let nl = before.lastIndex(of: 0x0A) {
+                return base + UInt64(before.distance(from: before.startIndex, to: nl) + 1)
+            }
+            return base
+        }
+        if let nl = data.firstIndex(of: 0x0A) {
+            return base + UInt64(data.distance(from: data.startIndex, to: nl) + 1)
+        }
+        return base
+    }
+
     func loadLiveStream(terminal: String, cwd: String) -> ChatMessageDTO? {
         let effectiveCwd = foregroundCwd(terminal: terminal, fallback: cwd)
         let slug = Logic.piSlug(forCwd: effectiveCwd)
@@ -366,21 +389,33 @@ final class Backend {
             liveStreamStates[path] = nil
             return nil
         }
-        var state = liveStreamStates[path] ?? LiveStreamState()
-        if size < state.offset { state = LiveStreamState() }
-        if size > state.offset, let fh = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) {
-            try? fh.seek(toOffset: state.offset)
+        var state: LiveStreamState
+        var offset: UInt64
+        if let existing = liveStreamStates[path], size >= existing.offset {
+            state = existing
+            offset = existing.offset
+        } else if liveStreamStates[path] != nil {
+            state = LiveStreamState()
+            offset = 0
+        } else {
+            state = LiveStreamState()
+            offset = initialLiveOffset(path: path, size: size)
+        }
+        if size > offset, let fh = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) {
+            try? fh.seek(toOffset: offset)
             let data = fh.readDataToEndOfFile()
             try? fh.close()
             if let lastNL = data.lastIndex(of: 0x0A) {
                 let complete = data.subdata(in: data.startIndex..<data.index(after: lastNL))
-                state.offset += UInt64(complete.count)
+                offset += UInt64(complete.count)
+                state.offset = offset
                 for line in complete.split(separator: UInt8(ascii: "\n")) where !line.isEmpty {
                     guard let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
                     applyStreamEvent(obj, to: &state)
                 }
             }
         }
+        if state.offset == 0 { state.offset = offset }
         liveStreamStates[path] = state
         if liveStreamStates.count > 8 {
             for key in Array(liveStreamStates.keys) where key != path && liveStreamStates.count > 8 {
