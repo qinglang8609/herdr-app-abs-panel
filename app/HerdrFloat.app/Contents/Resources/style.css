@@ -270,6 +270,23 @@ body.expanded.closing .card {
   color: var(--bright);
 }
 
+.code-lang {
+  position: absolute;
+  top: 5px;
+  right: 44px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-tiny);
+  line-height: 1.2;
+  color: var(--dim);
+  text-transform: lowercase;
+  pointer-events: none;
+  user-select: none;
+}
+
 .msg.assistant {
   position: relative;
 }
@@ -598,6 +615,45 @@ body.start-mode .composer {
 
 .enter {
   animation: rise-in 0.24s ease-out both;
+}
+
+/* 流式回复末尾光标：文本按帧平滑显示，光标跟随 */
+.stream-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -2px;
+  border-radius: 1px;
+  background: var(--fg);
+  opacity: 0.62;
+  animation: stream-cursor-blink 1.05s steps(2, end) infinite;
+}
+
+@keyframes stream-cursor-blink {
+  0%, 45% { opacity: 0.65; }
+  55%, 100% { opacity: 0.12; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter,
+  .stream-cursor,
+  .workspace-popover,
+  .meta-popover,
+  .todo-popover,
+  .suggest,
+  .input-wrap.status-blocked::after,
+  .input-wrap.status-error::after,
+  .process-group.running .process-mark,
+  .think-head.live .think-mark,
+  .think-head.active .think-mark,
+  .tool-group.running .tool-group-icon,
+  .tool-head.running .tool-icon {
+    animation: none !important;
+  }
+  .stream-cursor {
+    opacity: 0.5;
+  }
 }
 
 /* ── Markdown ─────────────────────────────── */

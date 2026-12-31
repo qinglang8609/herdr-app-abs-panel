@@ -225,14 +225,14 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         RunLoop.main.add(chat, forMode: .common)
         chatTimer = chat
 
-        let live = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+        let live = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
             self?.pollLiveStream()
         }
         RunLoop.main.add(live, forMode: .common)
         liveTimer = live
     }
 
-    // 运行中的本机工作区：每 150ms 读一次 <session>.live 事件流（pi 扩展写入），推给页面实时渲染。
+    // 运行中的本机工作区：每 80ms 读一次 <session>.live 事件流（pi 扩展写入），推给页面做帧合并 + 平滑渲染。
     private func pollLiveStream() {
         guard let space = selectedSpace() else { return }
         let local = (space.machine ?? "").isEmpty

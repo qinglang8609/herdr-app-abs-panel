@@ -72,6 +72,23 @@ export default function herdrStream(pi: ExtensionAPI) {
 		queue({ t: "tool", ph: "end", id: event?.toolCallId, err: !!event?.isError });
 	});
 
+	const partialText = (result: any): string => {
+		const content = result?.content;
+		if (typeof content === "string") return content;
+		if (Array.isArray(content)) {
+			return content.map((part: any) => (part && typeof part.text === "string" ? part.text : "")).join("");
+		}
+		return "";
+	};
+
+	pi.on("tool_execution_update", async (event: any, ctx: any) => {
+		ensureFile(ctx);
+		const id = event?.toolCallId;
+		const text = partialText(event?.partialResult);
+		if (!id || !text) return;
+		queue({ t: "tool_out", id, out: text.length > 2500 ? text.slice(-2500) : text });
+	});
+
 	pi.on("agent_start", async (_event, ctx) => {
 		ensureFile(ctx);
 		// 每轮开始时清空事件文件：只保留当前轮，文件不会无限长大；对话窗按字节偏移读，大小变小会自动重置。

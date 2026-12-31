@@ -139,6 +139,8 @@
         if (i < lines.length) i += 1;
         const codeText = codeLines.join('\n');
         const wrap = el('div', 'code-wrap');
+        const langTag = (fence[1] || '').trim().split(/\s+/)[0];
+        if (langTag) wrap.appendChild(el('span', 'code-lang', langTag));
         const pre = el('pre', 'code-block');
         pre.appendChild(el('code', '', codeText));
         const copyBtn = el('button', 'code-copy', '复制');
@@ -337,6 +339,12 @@
   let starting = false;
   let drafts = {};
   let liveStream = null;
+  let liveSeq = 0;
+  let chatSeq = 0;
+  let pendingLivePayload = null;
+  let pendingLiveFrame = 0;
+  const liveSmooth = { source: '', revealed: 0, raf: 0, last: 0, frac: 0 };
+  const prefersReducedMotion = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   let lastPasteTarget = null;
   let pendingStartText = '';
   let olderMessages = [];
@@ -952,6 +960,155 @@
     }
   }
 
+  function liveTextOf(msg) {
+    if (!msg || !Array.isArray(msg.blocks)) return '';
+    const block = msg.blocks.find((item) => item && item.type === 'text');
+    return block ? String(block.text || '') : '';
+  }
+
+  function liveSig(msg) {
+    if (!msg) return '';
+    return (msg.blocks || []).map((block) => {
+      if (!block) return '';
+      if (block.type === 'text') {
+        const t = String(block.text || '');
+        return `t:${t.length}:${t.slice(-24)}`;
+      }
+      if (block.type === 'thinking') {
+        const t = String(block.text || '');
+        return `k:${t.length}:${t.slice(-24)}`;
+      }
+      if (block.type === 'tool' && block.tool) {
+        return `o:${block.tool.id || ''}:${block.tool.state || ''}:${(block.tool.output || '').length}:${(block.tool.summary || '').slice(-24)}`;
+      }
+      return '';
+    }).join('|');
+  }
+
+  function sliceSurrogate(text, length) {
+    let end = Math.max(0, Math.min(length, text.length));
+    if (end > 0 && end < text.length) {
+      const code = text.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff) end = Math.min(end + 1, text.length);
+    }
+    return text.slice(0, end);
+  }
+
+  function resetLiveSmooth() {
+    if (liveSmooth.raf) cancelAnimationFrame(liveSmooth.raf);
+    liveSmooth.source = '';
+    liveSmooth.revealed = 0;
+    liveSmooth.raf = 0;
+    liveSmooth.last = 0;
+    liveSmooth.frac = 0;
+  }
+
+  function liveSmoothTick(now) {
+    liveSmooth.raf = 0;
+    const source = liveSmooth.source;
+    if (!liveStream || !source) return;
+    if (liveSmooth.revealed >= source.length) {
+      liveSmooth.last = 0;
+      liveSmooth.frac = 0;
+      return;
+    }
+    if (!liveSmooth.last) liveSmooth.last = now;
+    const elapsed = now - liveSmooth.last;
+    if (elapsed < 33) {
+      liveSmooth.raf = requestAnimationFrame(liveSmoothTick);
+      return;
+    }
+    liveSmooth.last = now;
+    const backlog = source.length - liveSmooth.revealed;
+    if (prefersReducedMotion()) {
+      liveSmooth.revealed = source.length;
+    } else {
+      const speed = backlog > 30 ? backlog / 0.5 : 60;
+      const dt = Math.min(elapsed, 100) / 1000;
+      const advance = liveSmooth.frac + speed * dt;
+      const whole = Math.floor(advance);
+      liveSmooth.frac = advance - whole;
+      if (whole <= 0) {
+        liveSmooth.raf = requestAnimationFrame(liveSmoothTick);
+        return;
+      }
+      liveSmooth.revealed = Math.min(source.length, liveSmooth.revealed + whole);
+    }
+    liveSeq += 1;
+    renderChat();
+    if (liveSmooth.revealed < source.length) {
+      liveSmooth.raf = requestAnimationFrame(liveSmoothTick);
+    } else {
+      liveSmooth.last = 0;
+      liveSmooth.frac = 0;
+    }
+  }
+
+  function startLiveSmooth() {
+    const source = liveSmooth.source;
+    if (!source || liveSmooth.revealed >= source.length) return;
+    if (prefersReducedMotion()) {
+      liveSmooth.revealed = source.length;
+      return;
+    }
+    if (!liveSmooth.raf) {
+      liveSmooth.last = 0;
+      liveSmooth.raf = requestAnimationFrame(liveSmoothTick);
+    }
+  }
+
+  function visibleLiveStream() {
+    if (!liveStream) return null;
+    const source = liveTextOf(liveStream);
+    if (!source) return liveStream;
+    if (liveSmooth.source !== source) {
+      // The live payload was replaced (e.g. Swift push raced the frame).
+      const previous = liveSmooth.source;
+      liveSmooth.source = source;
+      if (previous && source.startsWith(previous)) {
+        liveSmooth.revealed = Math.min(liveSmooth.revealed, source.length);
+      } else {
+        liveSmooth.revealed = previous ? 0 : source.length;
+      }
+    }
+    startLiveSmooth();
+    if (liveSmooth.revealed >= source.length) return liveStream;
+    const shown = sliceSurrogate(source, liveSmooth.revealed);
+    return {
+      ...liveStream,
+      blocks: liveStream.blocks.map((block) => (block && block.type === 'text' ? { ...block, text: shown } : block)),
+    };
+  }
+
+  function applyLiveStream(next) {
+    if (!next) {
+      resetLiveSmooth();
+    } else {
+      const source = liveTextOf(next);
+      if (!source) {
+        resetLiveSmooth();
+      } else {
+        const previous = liveSmooth.source;
+        if (!previous || source.startsWith(previous)) {
+          liveSmooth.source = source;
+          if (!previous) liveSmooth.revealed = source.length; // first chunk shows immediately; later chunks reveal smoothly
+          else if (liveSmooth.revealed > source.length) liveSmooth.revealed = source.length;
+        } else {
+          // New response / retry: show its first chunk and animate the rest.
+          liveSmooth.source = source;
+          liveSmooth.revealed = source.length;
+          if (liveSmooth.raf) { cancelAnimationFrame(liveSmooth.raf); liveSmooth.raf = 0; }
+          liveSmooth.last = 0;
+          liveSmooth.frac = 0;
+        }
+      }
+    }
+    liveStream = next;
+    liveSeq += 1;
+    if (next) startLiveSmooth();
+    renderChat();
+  }
+
   function applyState(next) {
     if (!next || typeof next !== 'object') return;
     const previousSelection = state ? state.selectedSpaceId : undefined;
@@ -966,7 +1123,9 @@
     }
     if (previousSelection !== state.selectedSpaceId) {
       chat = null;
+      resetLiveSmooth();
       liveStream = null;
+      liveSeq += 1;
       closeSuggest();
       lastChatRenderKey = '';
       pendingScroll = true;
@@ -994,6 +1153,7 @@
       seenPartKeys = new Set();
     }
     chat = next;
+    chatSeq += 1;
     const openIds = new Set((next.questionnaires || []).map((q) => q.toolCallId));
     for (const [id, draft] of qDrafts) {
       if (draft.spaceId === next.spaceId && !openIds.has(id)) qDrafts.delete(id);
@@ -1511,7 +1671,7 @@
     return `${phrases[0]}、${phrases[1]}、${phrases[2]}等`;
   }
 
-  function toggleableItem(key, head, body, caretHost) {
+  function toggleableItem(key, head, body, caretHost, fill) {
     const open = Boolean(itemToggles.get(key));
     const item = el('div', 'item' + (open ? ' open' : ''));
     head.classList.add('item-head');
@@ -1520,8 +1680,16 @@
     (caretHost || head).appendChild(el('span', 'item-caret', '›'));
     body.classList.add('item-body');
     body.hidden = !open;
+    let filled = false;
+    const ensure = () => {
+      if (filled || !fill) return;
+      filled = true;
+      fill();
+    };
+    if (open) ensure();
     head.addEventListener('click', () => {
       const next = body.hidden;
+      if (next) ensure();
       body.hidden = !next;
       item.classList.toggle('open', next);
       head.setAttribute('aria-expanded', next ? 'true' : 'false');
@@ -1532,18 +1700,25 @@
     return item;
   }
 
+  function visibleThinkingExcerpt(text) {
+    const collapsed = String(text || '').replace(/\s+/g, ' ').trim();
+    const chars = Array.from(collapsed);
+    return chars.length > 48 ? '…' + chars.slice(-48).join('') : collapsed;
+  }
+
   function thinkItemEl(item, active) {
     const head = el('button', 'think-head' + (active ? ' active' : ''));
     const top = el('span', 'tool-row-top');
     top.appendChild(iconEl('think', 'item-mark think-mark'));
     top.appendChild(el('span', 'think-label' + (active ? ' active' : ''), active ? '思考中...' : '已思考'));
     head.appendChild(top);
-    const excerpt = String(item.text || '').replace(/\s+/g, ' ').trim();
+    const excerpt = visibleThinkingExcerpt(item.text);
     if (excerpt) head.appendChild(el('span', 'tool-row-desc', excerpt));
     const body = el('div', 'think-body bubble');
-    if (item.text) appendMarkdown(body, item.text);
-    else body.appendChild(el('div', 'item-empty', '没有思考内容'));
-    return toggleableItem(item.key, head, body, top);
+    return toggleableItem(item.key, head, body, top, () => {
+      if (item.text) appendMarkdown(body, item.text);
+      else body.appendChild(el('div', 'item-empty', '没有思考内容'));
+    });
   }
 
   function toolItemEl(call, live) {
@@ -1558,18 +1733,19 @@
     head.appendChild(top);
     if (call.summary) head.appendChild(el('span', 'tool-row-desc', call.summary));
     const body = el('div', 'tool-body');
-    if (call.detail) {
-      const section = el('div', 'detail-section');
-      section.appendChild(el('div', 'detail-title', '输入'));
-      section.appendChild(el('pre', 'detail-pre', call.detail));
-      body.appendChild(section);
-    }
-    const outSection = el('div', 'detail-section');
-    outSection.appendChild(el('div', 'detail-title', state === 'error' ? '输出（出错）' : '输出'));
-    if (call.output) outSection.appendChild(el('pre', 'detail-pre' + (state === 'error' ? ' error' : ''), call.output));
-    else outSection.appendChild(el('div', 'item-empty', running ? '运行中…' : '没有输出'));
-    body.appendChild(outSection);
-    return toggleableItem('tool:' + (call.id || call.name), head, body, top);
+    return toggleableItem('tool:' + (call.id || call.name), head, body, top, () => {
+      if (call.detail) {
+        const section = el('div', 'detail-section');
+        section.appendChild(el('div', 'detail-title', '输入'));
+        section.appendChild(el('pre', 'detail-pre', call.detail));
+        body.appendChild(section);
+      }
+      const outSection = el('div', 'detail-section');
+      outSection.appendChild(el('div', 'detail-title', state === 'error' ? '输出（出错）' : '输出'));
+      if (call.output) outSection.appendChild(el('pre', 'detail-pre' + (state === 'error' ? ' error' : ''), call.output));
+      else outSection.appendChild(el('div', 'item-empty', running ? '运行中…' : '没有输出'));
+      body.appendChild(outSection);
+    });
   }
 
   // PI-Desktop 的做法：连续的多个工具调用收成一行「执行了命令并搜索了代码」，点开才是逐条命令。
@@ -1591,9 +1767,16 @@
     head.appendChild(el('span', 'item-caret', '›'));
     const body = el('div', 'item-body tool-group-body');
     body.hidden = !open;
-    for (const item of run) body.appendChild(toolItemEl(item.call, turnRunning));
+    let filled = false;
+    const ensure = () => {
+      if (filled) return;
+      filled = true;
+      for (const item of run) body.appendChild(toolItemEl(item.call, turnRunning));
+    };
+    if (open) ensure();
     head.addEventListener('click', () => {
       const next = body.hidden;
+      if (next) ensure();
       body.hidden = !next;
       group.classList.toggle('open', next);
       head.setAttribute('aria-expanded', next ? 'true' : 'false');
@@ -1631,10 +1814,15 @@
     return node;
   }
 
-  function proseRowEl(text) {
+  function proseRowEl(text, live) {
     const row = el('div', 'msg assistant');
     const bubble = el('div', 'bubble');
     appendMarkdown(bubble, text);
+    if (live && text) {
+      const last = bubble.lastElementChild;
+      const host = last && /^(P|LI|H[1-6]|BLOCKQUOTE|TD|TH)$/.test(last.tagName) ? last : bubble;
+      host.appendChild(el('span', 'stream-cursor'));
+    }
     row.appendChild(bubble);
     const copy = el('button', 'msg-copy', '复制');
     copy.type = 'button';
@@ -1669,33 +1857,40 @@
     body.hidden = !open;
     const parts = entry.parts || [];
     const lastPart = parts[parts.length - 1];
-    let index = 0;
-    while (index < parts.length) {
-      const part = parts[index];
-      if (part.type === 'thinking') {
-        const thinkNode = thinkItemEl(part, running && part === lastPart);
-        body.appendChild(markEnter(thinkNode, part.key, true));
-        index += 1;
-        continue;
+    let bodyBuilt = false;
+    const buildBody = () => {
+      if (bodyBuilt) return;
+      bodyBuilt = true;
+      let index = 0;
+      while (index < parts.length) {
+        const part = parts[index];
+        if (part.type === 'thinking') {
+          const thinkNode = thinkItemEl(part, running && part === lastPart);
+          body.appendChild(markEnter(thinkNode, part.key, true));
+          index += 1;
+          continue;
+        }
+        const run = [part];
+        let next = index + 1;
+        while (next < parts.length && parts[next].type === 'tool') {
+          run.push(parts[next]);
+          next += 1;
+        }
+        if (run.length === 1) {
+          const toolNode = toolItemEl(part.call, running);
+          body.appendChild(markEnter(toolNode, 'tool:' + (part.call.id || part.call.name), true));
+        } else {
+          const groupNode = toolRunGroupEl(run, running);
+          body.appendChild(markEnter(groupNode, 'tgroup:' + (run[0].call.id || run[0].call.name), true));
+        }
+        index = next;
       }
-      const run = [part];
-      let next = index + 1;
-      while (next < parts.length && parts[next].type === 'tool') {
-        run.push(parts[next]);
-        next += 1;
-      }
-      if (run.length === 1) {
-        const toolNode = toolItemEl(part.call, running);
-        body.appendChild(markEnter(toolNode, 'tool:' + (part.call.id || part.call.name), true));
-      } else {
-        const groupNode = toolRunGroupEl(run, running);
-        body.appendChild(markEnter(groupNode, 'tgroup:' + (run[0].call.id || run[0].call.name), true));
-      }
-      index = next;
-    }
-    if (liveThinking) body.appendChild(liveThinkRowEl());
+      if (liveThinking) body.appendChild(liveThinkRowEl());
+    };
+    if (open) buildBody();
     head.addEventListener('click', () => {
       const next = body.hidden;
+      if (next) buildBody();
       body.hidden = !next;
       group.classList.toggle('open', next);
       head.setAttribute('aria-expanded', next ? 'true' : 'false');
@@ -1716,8 +1911,9 @@
     if (preview) top.appendChild(el('span', 'note-preview', clipText(preview, 80)));
     head.appendChild(top);
     const body = el('div', 'note-body bubble prose-bubble');
-    appendMarkdown(body, note.text || '');
-    return toggleableItem(note.key, head, body, top);
+    return toggleableItem(note.key, head, body, top, () => {
+      appendMarkdown(body, note.text || '');
+    });
   }
 
   function requestOlderMessages() {
@@ -1743,7 +1939,7 @@
     const pendingList = pendingBySpace.get(state.selectedSpaceId) || [];
     const questionnaires = currentChat ? (currentChat.questionnaires || []) : [];
     const pendingKey = pendingList.map((p) => [p.id, p.state]);
-    const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, currentChat, pendingKey, olderMessages.length, moreEarlier, liveStream]);
+    const key = JSON.stringify([state.selectedSpaceId, space && space.terminal, space && space.status, state.error || '', chatSeq, currentChat ? currentChat.error || '' : '', pendingKey, olderMessages.length, moreEarlier, earlierLoading, liveSeq]);
     if (key === lastChatRenderKey && !pendingScroll) return;
     // 拖选或已选中消息文字时不重建 DOM，免得选中被清掉/串成全选；等松开且选中消失再补渲染。
     if (renderedSpaceId === state.selectedSpaceId && (pointerDown || messageSelectionActive())) {
@@ -1759,8 +1955,9 @@
       || (messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 80);
     const liveMessages = space && space.terminal && currentChat ? currentChat.messages : [];
     const messages = olderMessages.length && currentChat ? olderMessages.concat(liveMessages) : liveMessages.slice();
-    const liveUsable = Boolean(liveStream && currentChat && liveStream.role === 'assistant');
-    if (liveUsable) messages.push(liveStream);
+    const visibleLive = visibleLiveStream();
+    const liveUsable = Boolean(visibleLive && currentChat && visibleLive.role === 'assistant');
+    if (liveUsable) messages.push(visibleLive);
     const working = Boolean(space && space.status === 'working');
 
     // 组装渲染项：每项带稳定 key 与签名，签名没变的复用旧节点（增量更新，不整块重建）。
@@ -1817,7 +2014,7 @@
         blocks.forEach((block, bi) => {
           if (block.type === 'text' && block.text) {
             group = null;
-            entries.push({ type: 'prose', key: `text:${msgKey}:${bi}`, text: block.text });
+            entries.push({ type: 'prose', key: `text:${msgKey}:${bi}`, text: block.text, live: message.id === 'live-stream' });
             return;
           }
           const isBlock = (block.type === 'thinking' && block.text) || (block.type === 'tool' && block.tool);
@@ -1861,7 +2058,7 @@
           items.push({
             key: entry.key,
             sig: entry.text,
-            build: () => markEnter(proseRowEl(entry.text), entry.key, false),
+            build: () => markEnter(proseRowEl(entry.text, Boolean(entry.live)), entry.key, false),
           });
           continue;
         }
@@ -2322,16 +2519,20 @@
     if (ae === inputEl || ae === startInputEl) updateSuggest(ae);
   };
   window.onLiveStream = (payload) => {
-    let next = null;
-    if (payload && payload.message) {
-      const space = selectedSpace();
-      if (space && payload.spaceId === space.id) next = payload.message;
-    }
-    const prevJson = liveStream ? JSON.stringify(liveStream) : '';
-    const nextJson = next ? JSON.stringify(next) : '';
-    if (prevJson === nextJson) return;
-    liveStream = next;
-    renderChat();
+    pendingLivePayload = payload;
+    if (pendingLiveFrame) return;
+    pendingLiveFrame = requestAnimationFrame(() => {
+      pendingLiveFrame = 0;
+      const current = pendingLivePayload;
+      pendingLivePayload = null;
+      let next = null;
+      if (current && current.message) {
+        const space = selectedSpace();
+        if (space && current.spaceId === space.id) next = current.message;
+      }
+      if (liveSig(next) === liveSig(liveStream)) return;
+      applyLiveStream(next);
+    });
   };
   window.onStartResult = onStartResult;
   window.onPasteImage = onPasteImage;

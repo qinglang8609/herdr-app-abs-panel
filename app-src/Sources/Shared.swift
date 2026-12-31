@@ -321,6 +321,12 @@ final class Backend {
                 state.tools[id] = ToolCallDTO(id: cur.id, name: cur.name, summary: cur.summary,
                                               state: err ? "error" : "done", detail: cur.detail, output: cur.output)
             }
+        case "tool_out":
+            let id = obj["id"] as? String ?? ""
+            if let cur = state.tools[id], let out = obj["out"] as? String {
+                state.tools[id] = ToolCallDTO(id: cur.id, name: cur.name, summary: cur.summary,
+                                              state: cur.state, detail: cur.detail, output: Logic.clip(out, 2500))
+            }
         case "agent":
             if (obj["ph"] as? String) == "settled" {
                 state.text = ""; state.thinking = ""; state.toolOrder = []; state.tools = [:]
