@@ -324,8 +324,6 @@ class Browser extends View {
         base("新建文件夹", "new.dir", { dir: full }),
       ] : []),
       ...(!path ? [
-        base("在 VS Code 中打开", "editor", { app: "vscode", path: full }),
-        base("在 Zed 中打开", "editor", { app: "zed", path: full }),
         base("在 Winc 中打开", "editor", { app: "winc", path: full }),
         base("在文件窗口中打开", "editor", { app: "files", path: full }),
       ] : []),
