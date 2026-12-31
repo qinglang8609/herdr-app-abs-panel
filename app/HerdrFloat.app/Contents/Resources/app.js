@@ -1716,8 +1716,11 @@
         if (space.agents && space.agents.length) {
           const dots = el('span', 'agent-dots');
           for (const agent of space.agents) {
-            const wrap = el('span', 'agent ' + (agent.status || 'idle'));
-            wrap.title = `${agent.app || 'agent'} · ${statusLabel(agent.status)}`;
+            const status = agent.status || 'idle';
+            // 与主系统一致：当前选中的工作区不再显示「已完成」蓝色描边，回到默认样式。
+            const shown = space.id === state.selectedSpaceId && status === 'done' ? 'idle' : status;
+            const wrap = el('span', 'agent ' + shown);
+            wrap.title = `${agent.app || 'agent'} · ${statusLabel(status)}`;
             wrap.append(el('span', 'agent-spin'), el('span', 'agent-core', glyphFor(agent.app)));
             dots.appendChild(wrap);
           }
