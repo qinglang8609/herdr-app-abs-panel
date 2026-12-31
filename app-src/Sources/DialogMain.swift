@@ -492,12 +492,19 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         guard !terminal.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         workQueue.async { [weak self] in
             guard let self = self else { return }
-            let result = runProcess(self.backend.hc, ["send", terminal, text], timeout: 30)
+            // hc send 会等终端里未完成的草稿最多 60 秒；这里给 70 秒，避免比它先超时误报失败。
+            let result = runProcess(self.backend.hc, ["send", terminal, text], timeout: 70)
             let ok = result.code == 0
             var message = ""
             if !ok {
                 let raw = result.err.isEmpty ? result.out : result.err
-                let detail = firstLine(String(decoding: raw, as: UTF8.self))
+                var detail = firstLine(String(decoding: raw, as: UTF8.self))
+                if let data = detail.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let err = obj["error"] as? [String: Any],
+                   let msg = err["message"] as? String, !msg.isEmpty {
+                    detail = msg
+                }
                 message = detail.isEmpty ? "hc send 失败（退出码 \(result.code)）" : detail
             }
             let dto = SendResultDTO(id: id, ok: ok, error: message)
