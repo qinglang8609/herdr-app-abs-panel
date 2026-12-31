@@ -2235,19 +2235,27 @@
   function animateBodyHeight(body, toOpen, fromHeight) {
     if (!body) return;
     if (prefersReducedMotion()) { body.hidden = !toOpen; return; }
-    const start = fromHeight != null ? fromHeight : (toOpen ? 0 : body.offsetHeight);
+    const token = (body._animToken = (body._animToken || 0) + 1);
+    // 正在收起时又点开：从当前高度接着往回走，不先跳到 0。
+    const closing = body.dataset.animTo === 'close' && body.classList.contains('animating');
+    const start = fromHeight != null ? fromHeight : (toOpen ? (closing ? body.offsetHeight : 0) : body.offsetHeight);
     if (toOpen) body.hidden = false;
+    body.dataset.animTo = toOpen ? 'open' : 'close';
     body.classList.add('animating');
     body.style.transition = 'none';
     body.style.height = `${start}px`;
-    body.style.opacity = toOpen ? '0' : '1';
+    body.style.opacity = toOpen ? (closing ? '1' : '0') : '1';
     void body.offsetHeight;
     body.style.transition = '';
     body.style.height = `${toOpen ? body.scrollHeight : 0}px`;
     body.style.opacity = toOpen ? '1' : '0';
-    const finish = () => {
-      if (!body.classList.contains('animating')) return;
+    const finish = (event) => {
+      // 过渡事件会从子元素冒泡上来，只认自己的；旧动画留下的回调也不能结束新动画。
+      if (event && event.target !== body) return;
+      if (body._animToken !== token || !body.classList.contains('animating')) return;
+      body._animToken = 0;
       body.classList.remove('animating');
+      delete body.dataset.animTo;
       body.style.height = '';
       body.style.opacity = '';
       body.style.transition = '';
@@ -2275,7 +2283,7 @@
     };
     if (open) ensure();
     head.addEventListener('click', () => {
-      const next = body.hidden;
+      const next = body.hidden || body.dataset.animTo === 'close';
       if (next) ensure();
       if (next) expandBody(body); else collapseBody(body);
       item.classList.toggle('open', next);
@@ -2387,7 +2395,7 @@
     };
     if (open) ensure();
     head.addEventListener('click', () => {
-      const next = body.hidden;
+      const next = body.hidden || body.dataset.animTo === 'close';
       if (next) ensure();
       if (next) expandBody(body); else collapseBody(body);
       group.classList.toggle('open', next);
@@ -2514,7 +2522,7 @@
     };
     if (open) buildBody();
     head.addEventListener('click', () => {
-      const next = body.hidden;
+      const next = body.hidden || body.dataset.animTo === 'close';
       if (next) buildBody();
       if (next) expandBody(body); else collapseBody(body);
       group.classList.toggle('open', next);
@@ -2773,7 +2781,8 @@
     }
 
     // 增量 reconcile：复用相同 key+签名的前缀节点，删掉后面旧节点，再追加新节点。
-    enterAnimate = !suppressEnterOnce && seenEntryKeys.size > 0;
+    const keepStill = suppressEnterOnce; // 加载更早后视口会重新锚定，行不要再做位移
+    enterAnimate = !keepStill && seenEntryKeys.size > 0;
     suppressEnterOnce = false;
     let reused = 0;
     for (let i = 0; i < items.length; i += 1) {
@@ -2786,12 +2795,14 @@
       break;
     }
     const motion = !prefersReducedMotion();
+    // 位移动画只在视口位置不变时做：贴底跟随时视口会跟着滚，这时再位移反而多跳一下。
+    const flip = motion && !keepStill && !(nearBottom || pendingScroll) && pendingScrollTop === null;
     const beforeByKey = new Map();
     if (motion) {
       for (const old of renderedItems) {
         if (old.node.parentNode !== messagesEl) continue;
         const openBody = old.node.classList.contains('open') ? old.node.querySelector(':scope > .process-body') : null;
-        beforeByKey.set(old.key, { top: old.node.getBoundingClientRect().top, openBody });
+        beforeByKey.set(old.key, { top: flip ? old.node.getBoundingClientRect().top : 0, openBody });
       }
     }
     for (let i = renderedItems.length - 1; i >= reused; i -= 1) {
@@ -2815,6 +2826,7 @@
         if (before.openBody && !item.node.classList.contains('open')) {
           animateBodyHeight(item.node.querySelector(':scope > .process-body'), false, before.openBody.offsetHeight);
         }
+        if (!flip) continue;
         const delta = before.top - item.node.getBoundingClientRect().top;
         if (Math.abs(delta) > 1) moved.push([item.node, delta]);
       }
@@ -2824,10 +2836,10 @@
       }
       void messagesEl.offsetHeight;
       for (const [node] of moved) {
+        clearTimeout(node._flipTimer);
         node.style.transition = 'transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1)';
         node.style.transform = '';
-        node.addEventListener('transitionend', () => { node.style.transition = ''; }, { once: true });
-        setTimeout(() => { node.style.transition = ''; }, 500);
+        node._flipTimer = setTimeout(() => { node.style.transition = ''; }, 500);
       }
     }
 
