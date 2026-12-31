@@ -620,12 +620,12 @@ body.start-mode .composer {
 
 /* 新消息/新结果淡入上浮，避免突然跳出 */
 @keyframes rise-in {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: none; }
 }
 
 .enter {
-  animation: rise-in 0.24s ease-out both;
+  animation: rise-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 /* 流式回复末尾光标：文本按帧平滑显示，光标跟随 */
@@ -900,6 +900,13 @@ body.start-mode .composer {
 
 .process-caret {
   display: none;
+}
+
+/* 折叠/展开过渡：只在动画进行时加 .animating，平时不限制溢出，里面的内容照常滚动 */
+.process-body.animating,
+.item-body.animating {
+  overflow: hidden;
+  transition: height 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease;
 }
 
 .process-body {
@@ -2375,6 +2382,8 @@ body.start-mode .composer {
   .process-mark,
   .agent-spin { animation: none !important; }
   .enter { animation: none; }
+  .process-body.animating,
+  .item-body.animating { transition: none; }
   body.expanded .card { animation-duration: 0.01s; }
   body.expanded.closing .card { animation-duration: 0.01s; }
   .workspace-popover,

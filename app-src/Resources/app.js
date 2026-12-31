@@ -2231,6 +2231,33 @@
     return `${phrases[0]}、${phrases[1]}、${phrases[2]}等`;
   }
 
+  // 折叠/展开用高度过渡，避免内容一下子消失或撑开；动画期间才限制溢出，平时不影响内部滚动。
+  function animateBodyHeight(body, toOpen, fromHeight) {
+    if (!body) return;
+    if (prefersReducedMotion()) { body.hidden = !toOpen; return; }
+    const start = fromHeight != null ? fromHeight : (toOpen ? 0 : body.offsetHeight);
+    if (toOpen) body.hidden = false;
+    body.classList.add('animating');
+    body.style.transition = 'none';
+    body.style.height = `${start}px`;
+    body.style.opacity = toOpen ? '0' : '1';
+    void body.offsetHeight;
+    body.style.transition = '';
+    body.style.height = `${toOpen ? body.scrollHeight : 0}px`;
+    body.style.opacity = toOpen ? '1' : '0';
+    const finish = () => {
+      if (!body.classList.contains('animating')) return;
+      body.classList.remove('animating');
+      body.style.height = '';
+      body.style.opacity = '';
+      body.style.transition = '';
+      if (!toOpen) body.hidden = true;
+      body.removeEventListener('transitionend', finish);
+    };
+    body.addEventListener('transitionend', finish);
+    setTimeout(finish, 450);
+  }
+
   function toggleableItem(key, head, body, caretHost, fill, defaultOpen = false) {
     const open = itemToggles.has(key) ? Boolean(itemToggles.get(key)) : Boolean(defaultOpen);
     const item = el('div', 'item' + (open ? ' open' : ''));
@@ -2250,7 +2277,7 @@
     head.addEventListener('click', () => {
       const next = body.hidden;
       if (next) ensure();
-      body.hidden = !next;
+      if (next) expandBody(body); else collapseBody(body);
       item.classList.toggle('open', next);
       head.setAttribute('aria-expanded', next ? 'true' : 'false');
       itemToggles.set(key, next);
@@ -2362,7 +2389,7 @@
     head.addEventListener('click', () => {
       const next = body.hidden;
       if (next) ensure();
-      body.hidden = !next;
+      if (next) expandBody(body); else collapseBody(body);
       group.classList.toggle('open', next);
       head.setAttribute('aria-expanded', next ? 'true' : 'false');
       itemToggles.set(key, next);
@@ -2411,6 +2438,9 @@
   }
 
   // 过程组：连续的 thinking / 工具调用折成一条带用时的标题；正文不折，按原顺序单独成段。
+  const expandBody = (body) => animateBodyHeight(body, true);
+  const collapseBody = (body) => animateBodyHeight(body, false);
+
   function processGroupEl(entry, running) {
     const open = groupToggles.has(entry.key) ? groupToggles.get(entry.key) : running;
     const group = el('div', 'process-group' + (open ? ' open' : '') + (running ? ' running' : ''));
@@ -2486,7 +2516,7 @@
     head.addEventListener('click', () => {
       const next = body.hidden;
       if (next) buildBody();
-      body.hidden = !next;
+      if (next) expandBody(body); else collapseBody(body);
       group.classList.toggle('open', next);
       head.setAttribute('aria-expanded', next ? 'true' : 'false');
       groupToggles.set(entry.key, next);
@@ -2755,6 +2785,15 @@
       }
       break;
     }
+    const motion = !prefersReducedMotion();
+    const beforeByKey = new Map();
+    if (motion) {
+      for (const old of renderedItems) {
+        if (old.node.parentNode !== messagesEl) continue;
+        const openBody = old.node.classList.contains('open') ? old.node.querySelector(':scope > .process-body') : null;
+        beforeByKey.set(old.key, { top: old.node.getBoundingClientRect().top, openBody });
+      }
+    }
     for (let i = renderedItems.length - 1; i >= reused; i -= 1) {
       const old = renderedItems[i];
       if (old.node.parentNode === messagesEl) messagesEl.removeChild(old.node);
@@ -2768,6 +2807,29 @@
     }
     renderedItems = nextItems;
     enterAnimate = false;
+    if (motion) {
+      const moved = [];
+      for (const item of nextItems) {
+        const before = beforeByKey.get(item.key);
+        if (!before) continue;
+        if (before.openBody && !item.node.classList.contains('open')) {
+          animateBodyHeight(item.node.querySelector(':scope > .process-body'), false, before.openBody.offsetHeight);
+        }
+        const delta = before.top - item.node.getBoundingClientRect().top;
+        if (Math.abs(delta) > 1) moved.push([item.node, delta]);
+      }
+      for (const [node, delta] of moved) {
+        node.style.transition = 'none';
+        node.style.transform = `translateY(${delta}px)`;
+      }
+      void messagesEl.offsetHeight;
+      for (const [node] of moved) {
+        node.style.transition = 'transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1)';
+        node.style.transform = '';
+        node.addEventListener('transitionend', () => { node.style.transition = ''; }, { once: true });
+        setTimeout(() => { node.style.transition = ''; }, 500);
+      }
+    }
 
     if (nearBottom || pendingScroll) {
       messagesEl.scrollTop = messagesEl.scrollHeight;
