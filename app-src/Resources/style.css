@@ -903,7 +903,13 @@ body.start-mode .composer {
   color: var(--dim);
   font-size: var(--text-ui);
   line-height: 1;
-  transition: transform 0.15s ease;
+  opacity: 0;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.process-head:hover .process-caret,
+.process-head:focus-visible .process-caret {
+  opacity: 0.8;
 }
 
 .process-group.open .process-caret {
@@ -974,14 +980,12 @@ body.start-mode .composer {
 }
 
 .item-head:hover .item-caret,
-.item-head:focus-visible .item-caret,
-.item.open > .item-head .item-caret {
+.item-head:focus-visible .item-caret {
   opacity: 0.8;
 }
 
 .item.open > .item-head .item-caret {
   transform: rotate(90deg);
-  opacity: 1;
 }
 
 .item-body {
