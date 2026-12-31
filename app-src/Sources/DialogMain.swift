@@ -542,6 +542,15 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             evaluate("if (window.onPinned) window.onPinned(\(pinned ? "true" : "false"));")
             evaluate("if (window.onAckedDone) window.onAckedDone(\(Logic.encodeJSON(ackedDone)));")
             evaluate("if (window.onDialogShown) window.onDialogShown();")
+        case "newSpace":
+            let machine = body["machine"] as? String ?? ""
+            let herdrApp = backend.herdrApp
+            workQueue.async {
+                var args = ["do", "space.new"]
+                if !machine.isEmpty { args += ["--machine", machine] }
+                _ = runProcess(herdrApp, args, timeout: 8)
+                DispatchQueue.main.async { self.pollState() }
+            }
         case "ackDone":
             guard let id = body["id"] as? String, let sig = body["sig"] as? String else { return }
             ackedDone[id] = sig

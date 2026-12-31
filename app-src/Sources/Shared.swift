@@ -281,6 +281,7 @@ final class Backend {
     // ── 流式：读 pi 扩展写到会话旁边的 <session>.live 事件流 ──
     private struct LiveStreamState {
         var offset: UInt64 = 0
+        var startedAt: Int = 0
         var text: String = ""
         var thinking: String = ""
         var toolOrder: [String] = []
@@ -304,8 +305,11 @@ final class Backend {
 
     private func applyStreamEvent(_ obj: [String: Any], to state: inout LiveStreamState) {
         let t = obj["t"] as? String ?? ""
+        let eventTs = (obj["ts"] as? NSNumber)?.intValue ?? 0
+        if state.startedAt == 0, eventTs > 0 { state.startedAt = eventTs }
         switch t {
         case "msg_start":
+            state.startedAt = eventTs > 0 ? eventTs : Int(Date().timeIntervalSince1970 * 1000)
             state.text = ""; state.thinking = ""; state.toolOrder = []; state.tools = [:]
         case "delta":
             let kind = obj["k"] as? String ?? ""
@@ -341,6 +345,7 @@ final class Backend {
         case "agent":
             if (obj["ph"] as? String) == "settled" {
                 state.text = ""; state.thinking = ""; state.toolOrder = []; state.tools = [:]
+                state.startedAt = 0
             }
         default:
             break
@@ -433,7 +438,7 @@ final class Backend {
         }
         guard !blocks.isEmpty else { return nil }
         return ChatMessageDTO(id: "live-stream", role: "assistant", text: text, blocks: blocks,
-                              ts: Int(Date().timeIntervalSince1970 * 1000), kind: nil)
+                              ts: state.startedAt > 0 ? state.startedAt : Int(Date().timeIntervalSince1970 * 1000), kind: nil)
     }
 
     private var filesCache: [String: (at: Date, files: [String])] = [:]

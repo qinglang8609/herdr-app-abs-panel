@@ -556,7 +556,7 @@
     workspaceAnchor = anchor || workspaceBtn;
     popoverOpen = true;
     workspacePopover.hidden = false;
-    positionPopoverAbove(workspacePopover, workspaceAnchor, 240);
+    positionPopoverAbove(workspacePopover, workspaceAnchor, 202);
     workspaceBtn.setAttribute('aria-expanded', 'true');
     if (startWorkspaceBtn) startWorkspaceBtn.setAttribute('aria-expanded', 'true');
     renderSpaces();
@@ -1749,13 +1749,25 @@
 
     for (const group of groups) {
       const collapsed = collapsedMachines.has(group.machine);
-      const head = el('button', 'machine-head' + (collapsed ? ' collapsed' : ''));
-      head.type = 'button';
+      const head = el('div', 'machine-head' + (collapsed ? ' collapsed' : ''));
+      head.setAttribute('role', 'button');
+      head.tabIndex = 0;
       head.title = group.connected ? `${group.label} · 已连接` : `${group.label} · ${state.machines[group.machine] || '未连接'}`;
       const machineIcon = el('span', 'machine-icon');
       machineIcon.innerHTML = machineIconSvg(group.machine === '');
       head.appendChild(machineIcon);
       head.appendChild(el('span', 'machine-name', group.label));
+      if (group.connected) {
+        const add = el('button', 'machine-add', '+');
+        add.type = 'button';
+        add.title = '新建工作区';
+        add.addEventListener('click', (event) => {
+          event.stopPropagation();
+          closePopover();
+          post({ type: 'newSpace', machine: group.machine });
+        });
+        head.appendChild(add);
+      }
       const dot = el('span', 'machine-dot' + (group.connected ? ' connected' : ''));
       dot.title = group.connected ? '已连接' : (state.machines[group.machine] || '未连接');
       head.appendChild(dot);
@@ -1767,6 +1779,9 @@
         else collapsedMachines.add(group.machine);
         renderedSpacesKey = '';
         renderSpaces();
+      });
+      head.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); head.click(); }
       });
       container.appendChild(head);
       if (collapsed) continue;
@@ -2514,19 +2529,35 @@
     const visibleLive = working ? visibleLiveStream() : null;
     const liveUsable = Boolean(working && visibleLive && currentChat && visibleLive.role === 'assistant');
     if (liveUsable) {
-      // 正在进行的消息可能已经写进会话文件：与末尾那条助手消息同源时替换它，不再重复追加一行。
+      // 正在进行的消息可能已经写进会话文件：找到同源的助手消息就原地替换，不再重复追加。
+      // 还没落盘时按消息开始时间插入，避免中途新发的用户消息把实时思考/工具挤到后面。
       const liveBlocks = visibleLive.blocks || [];
       const liveToolIds = new Set(liveBlocks.filter((b) => b && b.type === 'tool' && b.tool && b.tool.id).map((b) => b.tool.id));
-      const liveThinkTail = liveBlocks.filter((b) => b && b.type === 'thinking').map((b) => String(b.text || '')).join('').replace(/^…/, '').slice(-120);
-      const lastLive = messages[messages.length - 1];
-      const sameAsLast = lastLive && lastLive.role === 'assistant' && (lastLive.blocks || []).some((b) => {
-        if (!b) return false;
-        if (b.type === 'tool' && b.tool && liveToolIds.size && liveToolIds.has(b.tool.id)) return true;
-        if (b.type === 'thinking' && liveThinkTail) return String(b.text || '').includes(liveThinkTail);
-        return false;
-      });
-      if (sameAsLast) messages[messages.length - 1] = visibleLive;
-      else messages.push(visibleLive);
+      const liveThinkClean = liveBlocks.filter((b) => b && b.type === 'thinking').map((b) => String(b.text || '')).join('').replace(/^…/, '');
+      const liveThinkTail = liveThinkClean.length >= 24 ? liveThinkClean.slice(-120) : '';
+      let matchIndex = -1;
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const m = messages[i];
+        if (!m || m.role !== 'assistant') continue;
+        const same = (m.blocks || []).some((b) => {
+          if (!b) return false;
+          if (b.type === 'tool' && b.tool && liveToolIds.size && liveToolIds.has(b.tool.id)) return true;
+          if (b.type === 'thinking' && liveThinkTail) return String(b.text || '').includes(liveThinkTail);
+          return false;
+        });
+        if (same) { matchIndex = i; break; }
+      }
+      if (matchIndex >= 0) {
+        messages[matchIndex] = visibleLive;
+      } else {
+        const liveTs = Number(visibleLive.ts) || Date.now();
+        let insertAt = messages.length;
+        for (let i = 0; i < messages.length; i += 1) {
+          const ts = Number(messages[i] && messages[i].ts) || 0;
+          if (ts && ts > liveTs) { insertAt = i; break; }
+        }
+        messages.splice(insertAt, 0, visibleLive);
+      }
     }
 
     // 组装渲染项：每项带稳定 key 与签名，签名没变的复用旧节点（增量更新，不整块重建）。
@@ -2580,16 +2611,17 @@
         if (message.role !== 'assistant') continue;
         const blocks = message.blocks || [];
         const msgKey = message.id || `i${index}`;
+        const isLiveMessage = message.id === 'live-stream';
         blocks.forEach((block, bi) => {
           if (block.type === 'text' && block.text) {
             group = null;
-            entries.push({ type: 'prose', key: `text:${msgKey}:${bi}`, text: block.text, live: message.id === 'live-stream' });
+            entries.push({ type: 'prose', key: `text:${msgKey}:${bi}`, text: block.text, live: isLiveMessage });
             return;
           }
           const isBlock = (block.type === 'thinking' && block.text) || (block.type === 'tool' && block.tool);
           if (!isBlock) return;
           if (!group) {
-            group = { type: 'activity', key: `act:${msgKey}:${bi}`, parts: [], startTs: lastUserTs || message.ts || 0, endTs: 0 };
+            group = { type: 'activity', key: `act:${msgKey}:${bi}`, parts: [], startTs: lastUserTs || message.ts || 0, endTs: 0, live: isLiveMessage };
             entries.push(group);
           }
           if (block.type === 'thinking') {
@@ -2600,11 +2632,11 @@
           group.endTs = message.ts || group.endTs;
         });
       }
-      // 只有排在最后的活动组才是「处理中」，前面的都算已完成。
+      // 排在最后的活动组，以及实时流对应的活动组，都算「处理中」；其余算已完成。
       const tailEntry = entries[entries.length - 1];
       for (const entry of entries) {
         if (entry.type !== 'activity') continue;
-        entry.running = working && entry === tailEntry;
+        entry.running = working && (entry === tailEntry || Boolean(entry.live));
       }
       const hasRunningGroup = entries.some((entry) => entry.type === 'activity' && entry.running);
 
@@ -3031,7 +3063,7 @@
     new ResizeObserver(() => updateMinimap()).observe(messagesEl);
   }
   window.addEventListener('resize', () => {
-    if (popoverOpen) positionPopoverAbove(workspacePopover, workspaceAnchor, 240);
+    if (popoverOpen) positionPopoverAbove(workspacePopover, workspaceAnchor, 202);
     if (metaOpen) positionPopoverAbove(metaPopover, metaAnchor, 200);
   });
 
