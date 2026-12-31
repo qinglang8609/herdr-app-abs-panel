@@ -716,14 +716,16 @@ enum Logic {
         }
         // 只保留最近 2 张工具结果图片，避免 10 轮里多张 base64 把每次刷新撑到数 MB。
         var imageBudget = 2
+        var recentCount = 0
         var trimmed: [ChatMessageDTO] = []
         for msg in messages.reversed() {
+            recentCount += 1
             if msg.role != "assistant" || msg.blocks.isEmpty { trimmed.append(msg); continue }
             var changed = false
             var blocks: [ChatBlockDTO] = []
             for block in msg.blocks.reversed() {
                 if block.type == "tool", let tool = block.tool, tool.image != nil {
-                    if imageBudget > 0 {
+                    if imageBudget > 0 && recentCount <= 4 {
                         imageBudget -= 1
                         blocks.append(block)
                     } else {

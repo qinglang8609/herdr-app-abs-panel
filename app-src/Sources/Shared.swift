@@ -331,6 +331,7 @@ final class Backend {
     private struct LiveStreamState {
         var offset: UInt64 = 0
         var startedAt: Int = 0
+        var active: Bool = false
         var text: String = ""
         var thinking: String = ""
         var toolOrder: [String] = []
@@ -359,8 +360,10 @@ final class Backend {
         switch t {
         case "msg_start":
             state.startedAt = eventTs > 0 ? eventTs : Int(Date().timeIntervalSince1970 * 1000)
+            state.active = true
             state.text = ""; state.thinking = ""; state.toolOrder = []; state.tools = [:]
         case "delta":
+            state.active = true
             let kind = obj["k"] as? String ?? ""
             let delta = obj["d"] as? String ?? ""
             if kind == "thinking" {
@@ -374,6 +377,7 @@ final class Backend {
             let phase = obj["ph"] as? String ?? ""
             let id = obj["id"] as? String ?? ""
             if phase == "start" {
+                state.active = true
                 let name = obj["name"] as? String ?? "tool"
                 let args = obj["args"] as? [String: Any]
                 let tool = ToolCallDTO(id: id, name: name, summary: Logic.toolSummary(args),
@@ -384,10 +388,12 @@ final class Backend {
                 let err = (obj["err"] as? Bool) ?? false
                 state.tools[id] = ToolCallDTO(id: cur.id, name: cur.name, summary: cur.summary,
                                               state: err ? "error" : "done", detail: cur.detail, output: cur.output, image: cur.image)
+                state.active = state.toolOrder.contains { state.tools[$0]?.state == "pending" }
             }
         case "tool_out":
             let id = obj["id"] as? String ?? ""
             if let cur = state.tools[id], let out = obj["out"] as? String {
+                state.active = true
                 state.tools[id] = ToolCallDTO(id: cur.id, name: cur.name, summary: cur.summary,
                                               state: cur.state, detail: cur.detail, output: Logic.clip(out, 2500), image: cur.image)
             }
@@ -395,6 +401,7 @@ final class Backend {
             if (obj["ph"] as? String) == "settled" {
                 state.text = ""; state.thinking = ""; state.toolOrder = []; state.tools = [:]
                 state.startedAt = 0
+                state.active = false
             }
         default:
             break
@@ -475,7 +482,7 @@ final class Backend {
         state.offset = newOffset
         remoteLiveStates[key] = (path, newOffset, state)
         if remoteLiveStates.count > 8 { remoteLiveStates.removeAll(keepingCapacity: true) }
-        guard !state.text.isEmpty || !state.thinking.isEmpty || !state.toolOrder.isEmpty else { return nil }
+        guard state.active, !state.text.isEmpty || !state.thinking.isEmpty || !state.toolOrder.isEmpty else { return nil }
         var blocks: [ChatBlockDTO] = []
         let think = Logic.clipTail(state.thinking, 3500)
         if !think.isEmpty { blocks.append(ChatBlockDTO(type: "thinking", text: think, tool: nil)) }
@@ -539,7 +546,7 @@ final class Backend {
                 liveStreamStates.removeValue(forKey: key)
             }
         }
-        guard !state.text.isEmpty || !state.thinking.isEmpty || !state.toolOrder.isEmpty else { return nil }
+        guard state.active, !state.text.isEmpty || !state.thinking.isEmpty || !state.toolOrder.isEmpty else { return nil }
         var blocks: [ChatBlockDTO] = []
         let think = Logic.clipTail(state.thinking, 3500)
         if !think.isEmpty { blocks.append(ChatBlockDTO(type: "thinking", text: think, tool: nil)) }

@@ -313,11 +313,13 @@ function roundWindowStart(list, rounds) {
 }
 // 与本地一致：只保留最近 2 张工具结果图片，避免远程 JSON 过大拖慢刷新。
 let imageBudget = 2;
+let recentCount = 0;
 for (const msg of [...messages].reverse()) {
+  recentCount += 1;
   if (msg.role !== "assistant" || !Array.isArray(msg.blocks)) continue;
   for (const block of [...msg.blocks].reverse()) {
     if (block && block.type === "tool" && block.tool && block.tool.image) {
-      if (imageBudget > 0) imageBudget -= 1;
+      if (imageBudget > 0 && recentCount <= 4) imageBudget -= 1;
       else block.tool.image = null;
     }
   }

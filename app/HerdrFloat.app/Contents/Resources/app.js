@@ -2547,6 +2547,8 @@
       const liveToolIds = new Set(liveBlocks.filter((b) => b && b.type === 'tool' && b.tool && b.tool.id).map((b) => b.tool.id));
       const liveThinkClean = liveBlocks.filter((b) => b && b.type === 'thinking').map((b) => String(b.text || '')).join('').replace(/^…/, '');
       const liveThinkTail = liveThinkClean.length >= 24 ? liveThinkClean.slice(-120) : '';
+      const liveTextClean = liveBlocks.filter((b) => b && b.type === 'text').map((b) => String(b.text || '')).join('').replace(/^…/, '');
+      const liveTextTail = liveTextClean.length >= 12 ? liveTextClean.slice(-80) : '';
       let matchIndex = -1;
       for (let i = messages.length - 1; i >= 0; i -= 1) {
         const m = messages[i];
@@ -2555,6 +2557,7 @@
           if (!b) return false;
           if (b.type === 'tool' && b.tool && liveToolIds.size && liveToolIds.has(b.tool.id)) return true;
           if (b.type === 'thinking' && liveThinkTail) return String(b.text || '').includes(liveThinkTail);
+          if (b.type === 'text' && liveTextTail) return String(b.text || '').includes(liveTextTail);
           return false;
         });
         if (same) { matchIndex = i; break; }
