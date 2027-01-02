@@ -96,13 +96,19 @@ body.expanded .card {
 
 /* 液态玻璃（macOS 26 起，窗口里垫了 NSGlassEffectView）：卡片底色改半透明，玻璃从底下透出来。
    按要求设为 97% 透明（只留 3% 的深色底）；文字发虚看不清时把这个数调大。 */
+/* 玻璃是整块先出现的，卡片再做自己的入场动画就像弹了两次：有玻璃时关掉卡片动画，改为整个窗口淡入一次。 */
 body.glass.expanded .card {
+  animation: none;
   background: rgba(24, 27, 33, 0.03);
   border-color: rgba(255, 255, 255, 0.14);
 }
 
 body.expanded.closing .card {
   animation: card-out 0.15s ease-in forwards;
+}
+
+body.glass.expanded.closing .card {
+  animation: none;
 }
 
 @keyframes card-in {

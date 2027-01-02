@@ -45,6 +45,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private var parentTimer: Timer?
     private var closing = false
     private var pinned = false
+    private var usesGlass = false
     private var ackedDone: [String: String] = [:]
     private var petRelaunched = false
     private var quittingWithHerdr = false
@@ -271,11 +272,22 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             glass.contentView = web
             glass.autoresizingMask = [.width, .height]
             panel.contentView = glass
+            usesGlass = true
         } else {
             panel.contentView = web
         }
+        if usesGlass {
+            // 玻璃和页面一起淡入，只出现一次。
+            panel.alphaValue = 0
+        }
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if usesGlass {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                panel.animator().alphaValue = 1
+            }
+        }
     }
 
     private func makeWebView(frame: NSRect) -> DialogWebView {
