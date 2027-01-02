@@ -95,9 +95,9 @@ body.expanded .card {
 }
 
 /* 液态玻璃（macOS 26 起，窗口里垫了 NSGlassEffectView）：卡片底色改半透明，玻璃从底下透出来。
-   0.5 的不透明度是为了在亮色或花哨的桌面上仍能读清文字，要更透就调小这个数，看不清就调大。 */
+   0.3 的不透明度是为了在亮色或花哨的桌面上仍能读清文字，要更透就调小这个数，看不清就调大。 */
 body.glass.expanded .card {
-  background: rgba(24, 27, 33, 0.5);
+  background: rgba(24, 27, 33, 0.3);
   border-color: rgba(255, 255, 255, 0.14);
 }
 
