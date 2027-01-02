@@ -15,7 +15,9 @@ mkdir -p "$MODS" "$HOME_DIR/layouts" "$HOME_DIR/themes"
 # HerdrFloat：浮动状态按钮 app，随 abs 一起装到 ~/Applications。
 if [ -d "$SRC/app/HerdrFloat.app" ]; then
   mkdir -p "$HOME/Applications"
+  # 对话框也要结束：否则旧的对话框还在，关闭时会再拉起一个桌宠。
   pkill -x HerdrFloat >/dev/null 2>&1 || true
+  pkill -x HerdrFloatDialog >/dev/null 2>&1 || true
   rm -rf "$HOME/Applications/HerdrFloat.app"
   cp -R "$SRC/app/HerdrFloat.app" "$HOME/Applications/HerdrFloat.app"
   open -g "$HOME/Applications/HerdrFloat.app" >/dev/null 2>&1 || true
