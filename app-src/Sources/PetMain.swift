@@ -639,6 +639,18 @@ struct PetMain {
         if arguments.contains("--selftest") {
             exit(Logic.selftest() ? 0 : 1)
         }
+        // --parse-session <会话文件>：按本地解析规则输出 JSON，供测试和远程解析脚本对照。
+        if let index = arguments.firstIndex(of: "--parse-session"), index + 1 < arguments.count {
+            let url = URL(fileURLWithPath: arguments[index + 1])
+            guard let data = try? Data(contentsOf: url) else { print("读不到文件"); exit(2) }
+            var session = Logic.parsePiSession(data)
+            let meta = Logic.parseHeadMeta(data.prefix(65536))
+            if session.model == nil { session.model = meta.model }
+            if session.modelProvider == nil { session.modelProvider = meta.provider }
+            if session.thinking == nil { session.thinking = meta.thinking }
+            print(Logic.prettyJSON(session))
+            exit(0)
+        }
         if arguments.first == "--dump-state" {
             let backend = Backend()
             let snapshot = backend.loadState()

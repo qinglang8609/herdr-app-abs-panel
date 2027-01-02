@@ -662,25 +662,10 @@ final class Backend {
         guard let fh = try? FileHandle(forReadingFrom: url) else { return meta }
         let data = fh.readData(ofLength: 65536)
         try? fh.close()
-        var start = data.startIndex
-        while start < data.endIndex {
-            let nl = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
-            let line = data[start..<nl]
-            if line.count < 4096 {
-                let head = String(decoding: line.prefix(48), as: UTF8.self)
-                if head.contains("\"type\":\"model_change\"") || head.contains("\"type\":\"thinking_level_change\"") {
-                    if let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] {
-                        if (obj["type"] as? String) == "model_change" {
-                            if let model = obj["modelId"] as? String, !model.isEmpty { meta.model = model }
-                            if let provider = obj["provider"] as? String, !provider.isEmpty { meta.provider = provider }
-                        } else if let level = obj["thinkingLevel"] as? String, !level.isEmpty {
-                            meta.thinking = level
-                        }
-                    }
-                }
-            }
-            start = nl < data.endIndex ? data.index(after: nl) : data.endIndex
-        }
+        let parsed = Logic.parseHeadMeta(data)
+        meta.model = parsed.model
+        meta.provider = parsed.provider
+        meta.thinking = parsed.thinking
         localMetaCache[url.path] = meta
         return meta
     }

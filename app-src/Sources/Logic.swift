@@ -557,6 +557,30 @@ enum Logic {
         return e
     }
 
+    // 会话文件开头的 model_change / thinking_level_change 不在当前分支的父链上，单独扫文件头 64KB（远程解析脚本同样处理）。
+    static func parseHeadMeta(_ data: Data) -> (model: String?, provider: String?, thinking: String?) {
+        var model: String?, provider: String?, thinking: String?
+        var start = data.startIndex
+        while start < data.endIndex {
+            let nl = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
+            let line = data[start..<nl]
+            if line.count < 4096 {
+                let head = String(decoding: line.prefix(48), as: UTF8.self)
+                if head.contains("\"type\":\"model_change\"") || head.contains("\"type\":\"thinking_level_change\""),
+                   let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] {
+                    if (obj["type"] as? String) == "model_change" {
+                        if let v = obj["modelId"] as? String, !v.isEmpty { model = v }
+                        if let v = obj["provider"] as? String, !v.isEmpty { provider = v }
+                    } else if let v = obj["thinkingLevel"] as? String, !v.isEmpty {
+                        thinking = v
+                    }
+                }
+            }
+            start = nl < data.endIndex ? data.index(after: nl) : data.endIndex
+        }
+        return (model, provider, thinking)
+    }
+
     static func parsePiEntries(_ data: Data) -> [PiEntryLite] {
         var out: [PiEntryLite] = []
         let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)

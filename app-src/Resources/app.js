@@ -489,6 +489,8 @@
   let starting = false;
   let drafts = {};
   let liveStream = null;
+  let commandSeq = 0; // 切换模型/思考强度的序号，用来把结果对回发起的那一次
+  let pendingCommand = null;
   let liveGhost = null; // 实时流刚结束时的最后内容，等会话文件里的正式消息到了再换下
   let liveGhostUntil = 0;
   let ackedDone = {};
@@ -668,13 +670,16 @@
             renderMeta();
           } else {
             // 先在界面上立即显示所选模型，再通知终端；会话文件刷新回来后以真实值为准。
-            if (chat && chat.spaceId === space.id) {
+            const prev = chat && chat.spaceId === space.id ? { model: chat.model, provider: chat.modelProvider, thinking: chat.thinking } : null;
+            if (prev) {
               chat.model = m.id;
               chat.modelProvider = m.provider;
               lastMetaOptionsKey = '';
               renderMeta();
             }
-            post({ type: 'setModel', terminal: space.terminal, provider: m.provider, id: m.id });
+            const commandId = ++commandSeq;
+            pendingCommand = { id: commandId, prev };
+            post({ type: 'setModel', terminal: space.terminal, provider: m.provider, id: m.id, commandId });
           }
         });
         metaOptionsEl.appendChild(row);
@@ -699,12 +704,15 @@
           renderMeta();
         } else {
           // 先在界面上立即显示所选强度，再通知终端；会话文件刷新回来后以真实值为准。
-          if (chat && chat.spaceId === space.id) {
+          const prev = chat && chat.spaceId === space.id ? { model: chat.model, provider: chat.modelProvider, thinking: chat.thinking } : null;
+          if (prev) {
             chat.thinking = level;
             lastMetaOptionsKey = '';
             renderMeta();
           }
-          post({ type: 'setThinking', terminal: space.terminal, level });
+          const commandId = ++commandSeq;
+          pendingCommand = { id: commandId, prev };
+          post({ type: 'setThinking', terminal: space.terminal, level, id: commandId });
         }
       });
       metaOptionsEl.appendChild(row);
@@ -1067,7 +1075,7 @@
       renderSuggest();
       return true;
     }
-    if (event.key === 'Tab' || (event.key === 'Enter' && !event.isComposing)) {
+    if (event.key === 'Tab' || (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229)) {
       event.preventDefault();
       applySuggest();
       return true;
@@ -2062,7 +2070,7 @@
         updateActions();
       });
       custom.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' && !event.isComposing) {
+        if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
           event.preventDefault();
           if (questions.length === 1) submitQuestionnaire(questionnaire.toolCallId);
         }
@@ -3087,6 +3095,26 @@
     renderedSpacesKey = '';
     renderSpaces();
   };
+  // Swift 把切换模型/思考强度的结果送回来：失败就还原成原来的显示并提示。
+  window.onCommandResult = (result) => {
+    if (!result || !pendingCommand || result.id !== pendingCommand.id) return;
+    const prev = pendingCommand.prev;
+    pendingCommand = null;
+    if (result.ok) {
+      if (composerErrorEl.textContent.startsWith('切换')) composerErrorEl.hidden = true;
+    } else {
+      if (prev && chat) {
+        chat.model = prev.model;
+        chat.modelProvider = prev.provider;
+        chat.thinking = prev.thinking;
+      }
+      composerErrorEl.textContent = (result.kind === 'model' ? '切换模型失败：' : '切换思考强度失败：') + '终端没有响应，请到终端里切换';
+      composerErrorEl.hidden = false;
+    }
+    lastMetaOptionsKey = '';
+    renderMeta();
+  };
+
   window.onPinned = (pinned) => {
     if (!pinBtn) return;
     const on = Boolean(pinned);
@@ -3137,7 +3165,7 @@
     startInputEl.addEventListener('paste', handleImagePaste);
     startInputEl.addEventListener('keydown', (event) => {
       if (handleSuggestKey(event, startInputEl)) return;
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         submitStart();
       }
@@ -3275,7 +3303,7 @@
   inputEl.addEventListener('paste', handleImagePaste);
   inputEl.addEventListener('keydown', (event) => {
     if (handleSuggestKey(event, inputEl)) return;
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       sendMessage();
       return;

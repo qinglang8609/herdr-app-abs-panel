@@ -175,6 +175,34 @@ let currentModel = null;
 let currentProvider = null;
 let currentThinking = null;
 
+// 文件开头的 model_change / thinking_level_change 不在当前分支的父链上，单独扫一遍文件头 64KB，和本地解析一致。
+{
+  let head = "";
+  try {
+    const fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(65536);
+    head = buf.subarray(0, fs.readSync(fd, buf, 0, 65536, 0)).toString("utf8");
+    fs.closeSync(fd);
+  } catch (_) {
+    head = "";
+  }
+  for (const line of head.split("\n")) {
+    if (!line.includes("\"model_change\"") && !line.includes("\"thinking_level_change\"")) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch (_) {
+      continue;
+    }
+    if (obj.type === "model_change") {
+      if (typeof obj.modelId === "string" && obj.modelId) currentModel = obj.modelId;
+      if (typeof obj.provider === "string" && obj.provider) currentProvider = obj.provider;
+    } else if (obj.type === "thinking_level_change" && typeof obj.thinkingLevel === "string" && obj.thinkingLevel) {
+      currentThinking = obj.thinkingLevel;
+    }
+  }
+}
+
 for (const entry of visible) {
   const ts = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) || 0 : 0;
   if (entry.type === "model_change") {
@@ -289,7 +317,7 @@ for (const entry of visible) {
   if (role === "user" && text.startsWith("<hc>")) continue;
   if (role === "user") {
     if (!text) continue;
-    messages.push({ id: typeof entry.id === "string" ? entry.id : "", role: "user", text, blocks: [], ts });
+    messages.push({ id: typeof entry.id === "string" ? entry.id : "", role: "user", text, blocks, ts });
   } else if (blocks.length) {
     messages.push({
       id: typeof entry.id === "string" ? entry.id : "",

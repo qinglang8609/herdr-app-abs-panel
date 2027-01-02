@@ -1,0 +1,6 @@
+{
+  "name": "herdrfloat-tests",
+  "private": true,
+  "scripts": { "scenarios": "node scenarios.js" },
+  "devDependencies": { "jsdom": "31.3.0" }
+}

@@ -13,7 +13,7 @@ final class DialogWebView: WKWebView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, NSWindowDelegate {
+final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, NSWindowDelegate, WKNavigationDelegate {
     private let backend = Backend()
     private let workQueue = DispatchQueue(label: "herdr.dialog.backend", qos: .userInitiated)
     private let stopQueue = DispatchQueue(label: "herdr.dialog.stop", qos: .userInitiated)
@@ -280,10 +280,28 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         web.setValue(false, forKey: "drawsBackground")
         web.autoresizingMask = [.width, .height]
         web.allowsBackForwardNavigationGestures = false
+        web.navigationDelegate = self
         if let resources = appResourcesURL() {
             web.loadFileURL(resources.appendingPathComponent("ui.html"), allowingReadAccessTo: resources)
         }
         return web
+    }
+
+    // 只允许加载界面自己这一个文件：页面有发消息、开链接的权限，不能让别的网页进来用它。
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        let url = navigationAction.request.url
+        let own = appResourcesURL()?.appendingPathComponent("ui.html")
+        let allowed = isMainFrame && url?.scheme == "file"
+            && url?.standardizedFileURL.path == own?.standardizedFileURL.path
+        decisionHandler(allowed ? .allow : .cancel)
+    }
+
+    // 网页内容进程被系统回收后页面会变空白，重新加载一次。
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let resources = appResourcesURL() else { return }
+        webView.loadFileURL(resources.appendingPathComponent("ui.html"), allowingReadAccessTo: resources)
     }
 
     private func restoredDialogSize() -> NSSize {
@@ -384,7 +402,17 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let snapshot = self.backend.loadState()
             DispatchQueue.main.async {
                 self.stateBusy = false
-                self.lastState = snapshot
+                // 这次读取失败（比如 herdr-app 忙不过来超时）：沿用上一次的工作区列表，只更新错误提示，
+                // 否则选中项会被清掉，跳回主窗口当前的工作区。
+                var next = snapshot
+                if snapshot.error != nil, let previous = self.lastState, !previous.spaces.isEmpty {
+                    next = StateSnapshot(spaces: previous.spaces,
+                                         machines: snapshot.machines.isEmpty ? previous.machines : snapshot.machines,
+                                         cwds: snapshot.cwds.isEmpty ? previous.cwds : snapshot.cwds,
+                                         working: previous.working, workingCount: previous.workingCount,
+                                         error: snapshot.error)
+                }
+                self.lastState = next
                 self.ensureSelection()
                 self.pushState()
                 self.pushAckFileIfChanged()
@@ -492,12 +520,17 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         }
     }
 
-    private func handleSlashCommand(terminal: String, command: String) {
+    private func handleSlashCommand(terminal: String, command: String, id: Int = 0, kind: String = "") {
         guard !terminal.isEmpty, !command.isEmpty else { return }
         actionQueue.async { [weak self] in
             guard let self = self else { return }
-            _ = runProcess(self.backend.hc, ["send", terminal, command], timeout: 15)
+            let result = runProcess(self.backend.hc, ["send", terminal, command], timeout: 15)
             DispatchQueue.main.async {
+                // 把结果告诉页面：失败时页面还原成原来的显示并提示，不能让界面显示成已经切换成功。
+                if id != 0, let data = try? JSONSerialization.data(withJSONObject: ["id": id, "kind": kind, "ok": result.code == 0]),
+                   let json = String(data: data, encoding: .utf8) {
+                    self.evaluate("if (window.onCommandResult) window.onCommandResult(\(json));")
+                }
                 self.requestChat()
             }
         }
@@ -725,7 +758,13 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let spaceId = body["spaceId"] as? String ?? ""
             guard let space = selectedSpace(), space.id == spaceId else { return }
             let cwd = space.terminal.flatMap { lastState?.cwds[$0] } ?? (space.folder ?? "")
-            guard !cwd.isEmpty else { return }
+            guard !cwd.isEmpty else {
+                if let data = try? JSONSerialization.data(withJSONObject: ["spaceId": spaceId, "files": [] as [String]]),
+                   let json = String(data: data, encoding: .utf8) {
+                    evaluate("if (window.onFileCompletions) window.onFileCompletions(\(json));")
+                }
+                return
+            }
             let machine = space.machine
             workQueue.async { [weak self] in
                 guard let self = self else { return }
@@ -762,7 +801,12 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let before = body["beforeId"] as? String ?? ""
             guard let space = selectedSpace(), !before.isEmpty,
                   let terminal = space.terminal, !terminal.isEmpty,
-                  let cwd = lastState?.cwds[terminal], !cwd.isEmpty else { return }
+                  let cwd = lastState?.cwds[terminal], !cwd.isEmpty else {
+                // 条件不满足也要回一声，否则页面上的按钮会一直停在「加载中…」。
+                let payload = EarlierDTO(spaceId: selectedSpace()?.id ?? "", messages: [], hasEarlier: true)
+                evaluate("if (window.onEarlier) window.onEarlier(\(Logic.encodeJSON(payload)));")
+                return
+            }
             let spaceId = space.id
             let machine = space.machine
             let status = space.status
@@ -781,12 +825,14 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
             let provider = body["provider"] as? String ?? ""
             let id = body["id"] as? String ?? ""
             guard !terminal.isEmpty, !id.isEmpty else { return }
-            handleSlashCommand(terminal: terminal, command: provider.isEmpty ? "/model \(id)" : "/model \(provider)/\(id)")
+            handleSlashCommand(terminal: terminal, command: provider.isEmpty ? "/model \(id)" : "/model \(provider)/\(id)",
+                               id: (body["id"] as? NSNumber)?.intValue ?? 0, kind: "model")
         case "setThinking":
             let terminal = body["terminal"] as? String ?? ""
             let level = body["level"] as? String ?? ""
             guard !terminal.isEmpty, !level.isEmpty else { return }
-            handleSlashCommand(terminal: terminal, command: "/thinking \(level)")
+            handleSlashCommand(terminal: terminal, command: "/thinking \(level)",
+                               id: (body["id"] as? NSNumber)?.intValue ?? 0, kind: "thinking")
         default:
             break
         }
