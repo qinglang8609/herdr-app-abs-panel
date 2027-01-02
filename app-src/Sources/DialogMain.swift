@@ -379,7 +379,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         if json == lastLiveJSON { return }
         lastLiveJSON = json
         let nowShown = live != nil
-        evaluate("if (window.onLiveStream) window.onLiveStream(\(json));")
+        call("onLiveStream", jsonObject(payload))
         if liveShown && !nowShown { requestChat() }
         liveShown = nowShown
     }
@@ -450,14 +450,26 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         let json = Logic.encodeJSON(dto)
         if json == lastStateJSON { return }
         lastStateJSON = json
-        evaluate("if (window.applyState) window.applyState(\(json));")
+        call("applyState", jsonObject(dto))
     }
 
+    // 当前对话里的图片：不随每次刷新下发，页面展开某个工具行时再按编号来取。
+    private var toolImages: [String: String] = [:]
+
     private func pushChat(_ dto: ChatDTO, force: Bool = false) {
-        let json = Logic.encodeJSON(dto)
+        let (messages, images) = Logic.stripImages(dto.messages)
+        rememberToolImages(images)
+        var chat = dto
+        chat.messages = messages
+        let json = Logic.encodeJSON(chat)
         if !force && json == lastChatJSON { return }
         lastChatJSON = json
-        evaluate("if (window.applyChat) window.applyChat(\(json));")
+        call("applyChat", jsonObject(chat))
+    }
+
+    private func rememberToolImages(_ images: [String: String]) {
+        toolImages.merge(images) { _, new in new }
+        while toolImages.count > 8, let oldest = toolImages.keys.first { toolImages.removeValue(forKey: oldest) }
     }
 
     private func selectedSpace() -> SpaceDTO? {
@@ -505,6 +517,20 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 }
             }
         }
+    }
+
+    // 把数据按值传给页面（不拼进脚本文本）：每秒几次把几 KB 甚至几 MB 的 JSON 拼成脚本源码去执行，内存会被撑大。
+    private func call(_ functionName: String, _ value: Any) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, !self.closing, let web = self.web else { return }
+            web.callAsyncJavaScript("window.\(functionName)?.(value)", arguments: ["value": value], in: nil, in: .page) { _ in }
+        }
+    }
+
+    private func jsonObject<T: Encodable>(_ value: T) -> Any {
+        guard let data = try? JSONEncoder().encode(value),
+              let object = try? JSONSerialization.jsonObject(with: data) else { return [:] }
+        return object
     }
 
     private func evaluate(_ script: String) {
@@ -632,6 +658,11 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 if !machine.isEmpty { args += ["--machine", machine] }
                 _ = runProcess(herdrApp, args, timeout: 8)
                 DispatchQueue.main.async { self.pollState() }
+            }
+        case "toolImage":
+            let toolCallId = body["toolCallId"] as? String ?? ""
+            if let image = toolImages[toolCallId] {
+                call("onToolImage", ["toolCallId": toolCallId, "image": image])
             }
         case "ackDone":
             guard let id = body["id"] as? String, let sig = body["sig"] as? String else { return }
@@ -818,7 +849,9 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                 guard let self = self else { return }
                 let dto = self.backend.loadChat(spaceId: spaceId, terminal: terminal, cwd: cwd,
                                                 machine: machine, status: status, before: before)
-                let payload = EarlierDTO(spaceId: spaceId, messages: dto.messages, hasEarlier: dto.hasEarlier)
+                let (messages, images) = Logic.stripImages(dto.messages)
+                DispatchQueue.main.async { self.rememberToolImages(images) }
+                let payload = EarlierDTO(spaceId: spaceId, messages: messages, hasEarlier: dto.hasEarlier)
                 let json = Logic.encodeJSON(payload)
                 DispatchQueue.main.async {
                     self.evaluate("if (window.onEarlier) window.onEarlier(\(json));")

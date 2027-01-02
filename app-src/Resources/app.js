@@ -489,6 +489,8 @@
   let starting = false;
   let drafts = {};
   let liveStream = null;
+  const toolImages = new Map(); // 工具结果里的图片，按工具调用编号取（展开时才向 Swift 要）
+  const pendingToolImages = new Map();
   let commandSeq = 0; // 切换模型/思考强度的序号，用来把结果对回发起的那一次
   let pendingCommand = null;
   let liveGhost = null; // 实时流刚结束时的最后内容，等会话文件里的正式消息到了再换下
@@ -2303,6 +2305,7 @@
   function toggleableItem(key, head, body, caretHost, fill, defaultOpen = false) {
     const open = itemToggles.has(key) ? Boolean(itemToggles.get(key)) : Boolean(defaultOpen);
     const item = el('div', 'item' + (open ? ' open' : ''));
+    item.dataset.key = key;
     head.classList.add('item-head');
     head.type = 'button';
     head.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -2385,11 +2388,17 @@
       }
       const outSection = el('div', 'detail-section');
       outSection.appendChild(el('div', 'detail-title', state === 'error' ? '输出（出错）' : '输出'));
-      if (call.image) {
+      if (call.hasImage) {
         const img = el('img', 'detail-image');
-        img.src = call.image;
         img.alt = '读取的图片';
-        img.loading = 'lazy';
+        const cached = toolImages.get(call.id);
+        if (cached) {
+          img.src = cached;
+        } else {
+          // 图片数据不随刷新下发，展开到这里才向 Swift 要。
+          pendingToolImages.set(call.id, img);
+          post({ type: 'toolImage', toolCallId: call.id });
+        }
         outSection.appendChild(img);
       }
       if (call.output) {
@@ -2398,7 +2407,7 @@
         outSection.appendChild(pre);
       } else outSection.appendChild(el('div', 'item-empty', running ? '运行中…' : '没有输出'));
       body.appendChild(outSection);
-    }, Boolean(call.image));
+    }, Boolean(call.hasImage));
   }
 
   // PI-Desktop 的做法：连续的多个工具调用收成一行「执行了命令并搜索了代码」，点开才是逐条命令。
@@ -2482,6 +2491,30 @@
   // 过程组：连续的 thinking / 工具调用折成一条带用时的标题；正文不折，按原顺序单独成段。
   const expandBody = (body) => animateBodyHeight(body, true);
   const collapseBody = (body) => animateBodyHeight(body, false);
+
+  // 实时流里只有思考文本的那一段：文字每次都在变，原地改文字，不每次重建节点。
+  // 重建会产生大量垃圾，网页进程的内存会一直居高不下。
+  function updateProcessGroup(node, entry) {
+    const running = Boolean(entry.running);
+    node.classList.toggle('running', running);
+    const label = node.querySelector('.process-label');
+    if (label) {
+      label.textContent = running ? '思考中…' : '已思考';
+      label.classList.toggle('shimmer', running);
+    }
+    (entry.parts || []).forEach((part) => {
+      const item = node.querySelector(`[data-key="${part.key}"]`);
+      if (!item) return;
+      const desc = item.querySelector('.tool-row-desc');
+      if (desc) desc.textContent = visibleThinkingExcerpt(part.text);
+      const body = item.querySelector('.think-body');
+      if (body) {
+        body.textContent = '';
+        appendStreamingMarkdown(body, part.text || '', 'md:' + part.key);
+        if (body.classList.contains('live-body')) body.scrollTop = body.scrollHeight;
+      }
+    });
+  }
 
   function processGroupEl(entry, running) {
     const open = groupToggles.has(entry.key) ? groupToggles.get(entry.key) : running;
@@ -2790,10 +2823,13 @@
         const partsSig = parts.map((part) => part.type === 'thinking'
           ? 'k:' + part.key + ':' + (part.text || '').length
           : 't:' + (part.call.id || part.call.name) + ':' + part.call.state + ':' + (part.call.output || '').length).join('|');
+        // 签名：能原地更新的只看结构（运行中与否、几段思考），其余照旧把内容长度算进去。
+        const inPlace = Boolean(entry.live) && parts.length > 0 && parts.every((part) => part.type === 'thinking');
         items.push({
           key: entry.key,
-          sig: `${entry.running ? 1 : 0}:${entry.startTs || 0}:${entry.endTs || 0}:${partsSig}`,
+          sig: inPlace ? `${entry.running ? 1 : 0}:${parts.length}` : `${entry.running ? 1 : 0}:${entry.startTs || 0}:${entry.endTs || 0}:${partsSig}`,
           build: () => markEnter(processGroupEl(entry, entry.running), entry.key, false),
+          update: inPlace ? (node) => updateProcessGroup(node, entry) : undefined,
         });
       }
       const paintPending = (row, pending) => {
@@ -3095,6 +3131,14 @@
     renderedSpacesKey = '';
     renderSpaces();
   };
+  window.onToolImage = (payload) => {
+    if (!payload || !payload.toolCallId) return;
+    while (toolImages.size >= 8) toolImages.delete(toolImages.keys().next().value);
+    toolImages.set(payload.toolCallId, payload.image);
+    const img = pendingToolImages.get(payload.toolCallId);
+    if (img) { img.src = payload.image; pendingToolImages.delete(payload.toolCallId); }
+  };
+
   // Swift 把切换模型/思考强度的结果送回来：失败就还原成原来的显示并提示。
   window.onCommandResult = (result) => {
     if (!result || !pendingCommand || result.id !== pendingCommand.id) return;

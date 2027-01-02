@@ -700,6 +700,7 @@ final class Backend {
         var startOffset: Int
         var endOffset: Int
         var entries: [PiEntryLite]
+        var trimmed: Bool = false
     }
     private var localLiteCache: [String: LocalLite] = [:]
 
@@ -766,20 +767,23 @@ final class Backend {
                         let complete = data.subdata(in: data.startIndex..<data.index(after: nl))
                         lite.entries.append(contentsOf: Logic.parsePiEntries(complete))
                         lite.endOffset += complete.count
+                        // 只留尾部：图片数据越积越多，长期开着内存会涨到几百 MB。
+                        if Logic.trimEntries(&lite.entries) { lite.trimmed = true }
                     }
                 }
                 localLiteCache[slug] = lite
             } else if let range = tailRange(of: latest, wantLines: 1200) {
+                var entries = Logic.parsePiEntries(range.data)
+                let trimmed = Logic.trimEntries(&entries)
                 localLiteCache[slug] = LocalLite(path: latest.path, startOffset: range.startOffset,
-                                                 endOffset: range.endOffset,
-                                                 entries: Logic.parsePiEntries(range.data))
+                                                 endOffset: range.endOffset, entries: entries, trimmed: trimmed)
             } else {
                 localLiteCache[slug] = nil
             }
             var session: PiSessionDTO
             if let lite = localLiteCache[slug] {
                 session = Logic.buildSession(entries: lite.entries)
-                if lite.startOffset > 0 { session.hasEarlier = true }
+                if lite.startOffset > 0 || lite.trimmed { session.hasEarlier = true }
             } else {
                 session = PiSessionDTO(messages: [], questionnaires: [])
             }

@@ -36,6 +36,7 @@ struct ToolCallDTO: Codable, Equatable {
     let detail: String
     let output: String
     let image: String?
+    var hasImage: Bool = false
 }
 
 struct ChatBlockDTO: Codable, Equatable {
@@ -107,7 +108,7 @@ struct ChatDTO: Codable {
     let spaceId: String
     let terminal: String?
     let status: String?
-    let messages: [ChatMessageDTO]
+    var messages: [ChatMessageDTO]
     let questionnaires: [QuestionnaireDTO]
     let error: String?
     var model: String? = nil
@@ -555,6 +556,37 @@ enum Logic {
             break
         }
         return e
+    }
+
+    // 推给页面前把图片数据抽出来，按需单独下发：每次刷新都带着几 MB 的图片，网页进程和本进程的内存都会被撑大。
+    static func stripImages(_ messages: [ChatMessageDTO]) -> (messages: [ChatMessageDTO], images: [String: String]) {
+        var images: [String: String] = [:]
+        let stripped = messages.map { message in
+            ChatMessageDTO(id: message.id, role: message.role, text: message.text,
+                           blocks: message.blocks.map { block in
+                guard let tool = block.tool, let image = tool.image, !image.isEmpty else { return block }
+                images[tool.id] = image
+                return ChatBlockDTO(type: "tool", text: block.text,
+                                    tool: ToolCallDTO(id: tool.id, name: tool.name, summary: tool.summary, state: tool.state,
+                                                      detail: tool.detail, output: tool.output, image: nil, hasImage: true))
+            }, ts: message.ts, kind: message.kind)
+        }
+        return (stripped, images)
+    }
+
+    // 缓存的会话条目只保留尾部：图片数据只留最近几条，条目总数有上限。
+    // 返回是否丢掉过开头的条目（丢过就要显示「加载更早」）。
+    static func trimEntries(_ entries: inout [PiEntryLite], keepImages: Int = 6, maxEntries: Int = 3000) -> Bool {
+        var keptImages = 0
+        for index in stride(from: entries.count - 1, through: 0, by: -1) {
+            if entries[index].image != nil {
+                keptImages += 1
+                if keptImages > keepImages { entries[index].image = nil }
+            }
+        }
+        guard entries.count > maxEntries else { return false }
+        entries.removeFirst(entries.count - maxEntries)
+        return true
     }
 
     // 会话文件开头的 model_change / thinking_level_change 不在当前分支的父链上，单独扫文件头 64KB（远程解析脚本同样处理）。

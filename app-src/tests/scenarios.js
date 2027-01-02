@@ -261,6 +261,40 @@ function check(condition, message) {
     check(text(d.querySelector('#thinking-name')) === '思考 低' && d.querySelector('#composer-error').hidden, '成功后应该保持新的强度且没有错误提示');
   });
 
+  await test('工具结果里的图片：展开时才向 Swift 要，拿到后显示', async ({ w, d, posted }) => {
+    const tool = { id: 'shot', name: 'read', summary: '/tmp/a.png', state: 'done', detail: '/tmp/a.png', output: '', image: null, hasImage: true };
+    w.applyState(state(space('idle')));
+    w.applyChat(chat({ status: 'idle', messages: turn([{ type: 'tool', tool }]) }));
+    await wait(40);
+    check(!posted.some((m) => m.type === 'toolImage'), '没展开就不应该请求图片');
+    const head = d.querySelector('.process-group .process-head');
+    head.click();
+    await wait(40);
+    const request = posted.find((m) => m.type === 'toolImage');
+    check(request && request.toolCallId === 'shot', '展开后应该按工具编号请求图片');
+    const img = d.querySelector('.detail-image');
+    check(img && !img.getAttribute('src'), '图片到达前不应该有地址');
+    w.onToolImage({ toolCallId: 'shot', image: 'data:image/png;base64,AAAA' });
+    check(img.getAttribute('src') === 'data:image/png;base64,AAAA', '图片到达后应该显示出来');
+  });
+
+  await test('实时思考：文本变化时原地更新，不重建过程组', async ({ w, d }) => {
+    w.applyState(state(space('working')));
+    w.applyChat(chat({ messages: [{ id: 'u1', role: 'user', ts: 100, text: '新问题' }] }));
+    await wait(40);
+    w.onLiveStream({ spaceId: 's1', message: { id: 'live-stream', role: 'assistant', ts: 105, blocks: [{ type: 'thinking', text: '第一段思考' }] } });
+    await wait(60);
+    const group = d.querySelector('.process-group');
+    const body = group.querySelector('.think-body');
+    w.onLiveStream({ spaceId: 's1', message: { id: 'live-stream', role: 'assistant', ts: 105, blocks: [{ type: 'thinking', text: '第一段思考，第二段思考' }] } });
+    await wait(60);
+    check(d.querySelector('.process-group') === group && group.querySelector('.think-body') === body, '思考文本变化时不应该重建过程组');
+    check(text(body).includes('第二段思考'), '思考文本应该原地更新: ' + text(body));
+    w.onLiveStream({ spaceId: 's1', message: { id: 'live-stream', role: 'assistant', ts: 105, blocks: [{ type: 'thinking', text: '第一段思考，第二段思考' }, { type: 'tool', tool: { id: 'c9', name: 'bash', summary: 'ls', state: 'pending', detail: 'ls', output: '' } }] } });
+    await wait(60);
+    check(d.querySelector('.process-group') !== group, '多了工具调用后应该重建（结构变了）');
+  });
+
   const failed = results.filter((r) => !r[0]);
   for (const [ok, name] of results) console.log((ok ? '通过  ' : '失败  ') + name);
   console.log(`场景测试：${results.length - failed.length}/${results.length} 通过`);
