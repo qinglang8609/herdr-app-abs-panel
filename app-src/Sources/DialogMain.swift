@@ -45,7 +45,6 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
     private var parentTimer: Timer?
     private var closing = false
     private var pinned = false
-    private var usesGlass = false
     private var ackedDone: [String: String] = [:]
     private var petRelaunched = false
     private var quittingWithHerdr = false
@@ -264,43 +263,14 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         panel.delegate = self
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         web = makeWebView(frame: NSRect(origin: .zero, size: target.size))
-        if #available(macOS 26.0, *) {
-            // 液态玻璃：玻璃垫在窗口里，网页放进它的内容区（苹果只保证内容区叠在玻璃之上）。
-            // 圆角要和页面里卡片的 --radius-card 一致；卡片底色由页面在 body.glass 下改成半透明。
-            let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: target.size))
-            glass.cornerRadius = 14
-            glass.contentView = web
-            glass.autoresizingMask = [.width, .height]
-            panel.contentView = glass
-            usesGlass = true
-        } else {
-            panel.contentView = web
-        }
-        if usesGlass {
-            // 玻璃和页面一起淡入，只出现一次。
-            panel.alphaValue = 0
-        }
+        panel.contentView = web
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        if usesGlass {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                panel.animator().alphaValue = 1
-            }
-        }
     }
 
     private func makeWebView(frame: NSRect) -> DialogWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "bridge")
-        if #available(macOS 26.0, *) {
-            // 窗口里垫了玻璃时告诉页面：卡片底色改半透明，让玻璃透出来。
-            config.userContentController.addUserScript(WKUserScript(
-                source: "document.addEventListener('DOMContentLoaded', function () { document.body.classList.add('glass'); });",
-                injectionTime: .atDocumentEnd,
-                forMainFrameOnly: true
-            ))
-        }
         config.userContentController.addUserScript(WKUserScript(
             source: "window.__DIALOG_ONLY__ = true;",
             injectionTime: .atDocumentStart,
