@@ -345,7 +345,7 @@ final class PetAppDelegate: NSObject, NSApplicationDelegate {
         stateBusy = true
         workQueue.async { [weak self] in
             guard let self = self else { return }
-            let snapshot = self.backend.loadState()
+            let snapshot = StateSharing.read(maxAge: 3) ?? self.backend.loadState()
             let visible = self.backend.loadFloatingVisible()
             DispatchQueue.main.async {
                 self.stateBusy = false

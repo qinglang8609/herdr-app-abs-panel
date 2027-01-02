@@ -10,6 +10,25 @@ func appResourcesURL() -> URL? {
     return Bundle.main.resourceURL
 }
 
+// 对话框开着时，桌宠直接读对话框刚取到的状态，两个进程不用各自每秒去问一遍。
+enum StateSharing {
+    private struct Entry: Codable { let at: Date; let snapshot: StateSnapshot }
+    private static var url: URL { FileManager.default.temporaryDirectory.appendingPathComponent("herdrfloat-state.json") }
+
+    static func write(_ snapshot: StateSnapshot) {
+        guard let data = try? JSONEncoder().encode(Entry(at: Date(), snapshot: snapshot)) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    // 超过 maxAge 秒的算过期（对话框已经关了），返回 nil 让调用方自己去取。
+    static func read(maxAge: TimeInterval) -> StateSnapshot? {
+        guard let data = try? Data(contentsOf: url),
+              let entry = try? JSONDecoder().decode(Entry.self, from: data),
+              Date().timeIntervalSince(entry.at) < maxAge else { return nil }
+        return entry.snapshot
+    }
+}
+
 func runProcess(_ executable: String, _ arguments: [String], timeout: TimeInterval = 12) -> (code: Int32, out: Data, err: Data) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)

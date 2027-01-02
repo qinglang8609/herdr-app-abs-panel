@@ -390,7 +390,10 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
         let active = space.status == "working" || space.status == "blocked"
         let changed = space.status != lastChatStatus
         lastChatStatus = space.status
-        if !active && !changed && Date().timeIntervalSince(lastChatFetchAt) < 6 { return }
+        let idleWait = !active ? 6.0 : 1.5
+        // 远程工作区有实时内容时，对话每 3 秒刷一次就够了：实时流已经在更新，少跑一半远程命令。
+        let remoteLive = !(space.machine ?? "").isEmpty && liveShown
+        if !changed && Date().timeIntervalSince(lastChatFetchAt) < (remoteLive ? 3.0 : idleWait) { return }
         requestChat()
     }
 
@@ -413,6 +416,7 @@ final class DialogAppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageH
                                          error: snapshot.error)
                 }
                 self.lastState = next
+                StateSharing.write(next)
                 self.ensureSelection()
                 self.pushState()
                 self.pushAckFileIfChanged()

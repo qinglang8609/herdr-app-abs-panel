@@ -153,7 +153,7 @@ struct TaskTextDTO: Codable {
     let text: String
 }
 
-struct StateSnapshot {
+struct StateSnapshot: Codable {
     let spaces: [SpaceDTO]
     let machines: [String: String]
     let cwds: [String: String]
